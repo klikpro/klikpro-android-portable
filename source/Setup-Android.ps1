@@ -4,6 +4,7 @@
 param()
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $root = $PSScriptRoot
 $sdk = Join-Path $root 'Engine\SDK'
 $jdk = Join-Path $root 'Engine\JDK'
@@ -109,7 +110,7 @@ try {
         Require-Success 'Create virtual device'
     }
     if (!(Test-Path -LiteralPath $avdIni) -or !(Test-Path -LiteralPath $avdConfig)) { throw 'AVD registration not found.' }
-    Write-Host 'Setup complete. Next: enable Windows Hypervisor Platform if necessary, then Jalankan Android.' -ForegroundColor Green
+    Write-Host 'Setup complete. Klikpro will start Android automatically.' -ForegroundColor Green
 } catch {
     $failed = $true
     Write-Host $_.Exception.Message -ForegroundColor Red
@@ -117,6 +118,5 @@ try {
 } finally {
     if ($transcript) { Stop-Transcript | Out-Null }
 }
-if ($failed) { [void](Read-Host 'Press Enter to close'); exit 1 }
-[void](Read-Host 'Press Enter to return to Klikpro')
+if ($failed) { exit 1 }
 exit 0

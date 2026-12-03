@@ -10,3 +10,6 @@
 !/Engine/README.txt
 *.apk
 *.ldbk
+
+/direct/
+/klikpro-setup-*.ps1

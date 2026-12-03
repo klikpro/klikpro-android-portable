@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"encoding/binary"
 	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 )
@@ -93,5 +94,42 @@ func TestAPK(t *testing.T) {
 	}
 	if _, e := apkInfo(p + "s"); e == nil {
 		t.Fatal("accepted wrong extension")
+	}
+}
+
+func TestPrepareStartup(t *testing.T) {
+	cases := []struct {
+		name string
+		initial, complete, setupError bool
+		wantSetup, wantBoot int
+		wantError bool
+	}{
+		{"ready",true,true,false,0,1,false},
+		{"first setup",false,true,false,1,1,false},
+		{"failed setup",false,false,true,1,0,true},
+		{"incomplete setup",false,false,false,1,0,true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name,func(t *testing.T){
+			isReady, setups, boots := tc.initial,0,0
+			err:=prepareStartup(func()bool{return isReady},func()error{
+				setups++
+				if tc.setupError{return os.ErrPermission}
+				isReady=tc.complete
+				return nil
+			},func()error{boots++;return nil})
+			if setups!=tc.wantSetup||boots!=tc.wantBoot||(err!=nil)!=tc.wantError {
+				t.Fatalf("setup=%d boot=%d err=%v",setups,boots,err)
+			}
+		})
+	}
+}
+func TestEmbeddedSetup(t *testing.T) {
+	if len(embeddedSetup)<1024 || !strings.Contains(string(embeddedSetup),"--licenses") ||
+		!strings.Contains(string(embeddedSetup),"Get-VerifiedArchive") {
+		t.Fatal("embedded official SDK setup missing")
+	}
+	if strings.Contains(string(embeddedSetup),"Read-Host 'Press Enter") {
+		t.Fatal("setup must return automatically")
 	}
 }

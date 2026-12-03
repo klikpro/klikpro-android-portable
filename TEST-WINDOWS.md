@@ -1,7 +1,10 @@
-# Checklist uji Windows v0.2.0
+# Checklist uji Windows v0.2.1
 
 - [ ] Periksa ZIP dan SHA256; jalankan launcher Windows x64.
-- [ ] Setup unduhan dan persetujuan lisensi berhasil; Android SDK lokal lengkap, tanpa Android Studio/LDPlayer.
+- [ ] Klik EXE saja dari folder baru: prompt unduhan muncul, console lisensi dapat menerima input, setup selesai lalu Android otomatis boot.
+- [ ] Klik EXE lagi setelah engine siap: tidak ada setup atau klik start; satu instance saja.
+- [ ] Klik EXE lagi saat Android aktif: instance yang sama ditampilkan; panel dapat diakses melalui taskbar.
+- [ ] Tolak izin setup atau simulasikan unduhan gagal: Android tidak boot, pesan jelas, data lama tidak dihapus.
 - [ ] WHPX aktif; jika tidak, launcher menolak start dan memberi panduan.
 - [ ] Eco boot Android 14, 2 core, 2 GB, 720p.
 - [ ] Fullscreen borderless dan toggle/Alt+Tab; aplikasi portrait tidak terdistorsi.

@@ -40,6 +40,7 @@ var (
 
 const (
 	wmDone       = 0x8001
+	wmAutoStart  = 0x8002
 	wmCommand    = 0x111
 	wmClose      = 0x10
 	wmDestroy    = 2
@@ -106,6 +107,7 @@ func work(label string, fn func(config) error) {
 			if err != nil {
 				txt(status, "Perlu diperiksa")
 				log("PERHATIAN: " + err.Error())
+				if label == "Membuka Android" { show.Call(hwnd,9); dlgMsg(err.Error()+"\r\n\r\nPeriksa log dan gunakan Jalankan Android untuk mencoba lagi.",0x30) }
 			} else {
 				txt(status, "Selesai - lihat log")
 				log("Selesai.")
@@ -126,7 +128,7 @@ func save() {
 	}
 }
 func refreshLabels() {
-	if installed(){txt(engineLabel,"Engine: Android 14 x86-64 siap (SDK lokal)")}else{txt(engineLabel,"Engine: belum siap - klik Setup Android")}
+	if installed(){txt(engineLabel,"Engine: Android 14 x86-64 siap (SDK lokal)")}else{txt(engineLabel,"Engine: akan disiapkan otomatis pada penggunaan pertama")}
 	p:=profiles[cfg.Profile]
 	txt(profileLabel,fmt.Sprintf("%s   |   %s core   |   RAM %s MB   |   %s",p.name,p.cpu,p.mem,strings.ReplaceAll(p.res,","," / ")))
 	send.Call(autoCheck,0xF1,0,0);if cfg.AutoFullscreen{send.Call(autoCheck,0xF1,1,0)}
@@ -227,17 +229,49 @@ func fillsMonitor(h uintptr) bool {
 	return abs(r.L-mi.Monitor.L) <= 8 && abs(r.T-mi.Monitor.T) <= 8 && abs(r.R-mi.Monitor.R) <= 8 && abs(r.B-mi.Monitor.B) <= 8
 }
 func start() {
-	work("Jalankan Android",func(c config) error {
-		if running() {
-			return fmt.Errorf("Android/port sudah aktif; gunakan Cek status, bukan instance kedua.")
+	if busy {return}
+	if !installed() {
+		if !confirm("Penggunaan pertama: Klikpro akan mengunduh engine resmi dan Android 14 (beberapa GB) ke folder ini. Internet dan ruang kosong minimal 15 GB diperlukan.\r\n\r\nLisensi Android SDK akan ditampilkan di console; Anda harus menyetujuinya sendiri. Setelah setup selesai, Android otomatis dibuka.\r\n\r\nMulai setup sekarang?") {
+			log("Setup dibatalkan. Klik Jalankan Android untuk memulai kembali.")
+			return
 		}
-		if e:=launch(c);e!=nil{return e}
-		ui(func(){owned=true})
-		report("Boot Android 14; virtualisasi WHPX dan GPU host diwajibkan.")
-		x,e:=waitReady(c,180*time.Second);if e!=nil{return e}
-		report("Android dan ADB siap.")
-		if c.AutoFullscreen {if e=fullscreen(x);e!=nil{report(e.Error())}else{report("Fullscreen aktif. Alt+Tab kembali ke launcher; klik Fullscreen lagi untuk restore.")}}
-		return nil
+	}
+	work("Membuka Android",func(c config)error{
+		return prepareStartup(installed,func()error{
+			report("Penggunaan pertama: menyiapkan Android. Ikuti lisensi di console.")
+			e:=setupAndroid(c)
+			ui(refreshLabels)
+			return e
+		},func()error{
+			if running() {
+				x:=findWindow()
+				if x.hwnd==0 {
+					return fmt.Errorf("Port Android sedang digunakan. Tidak menjalankan atau mengendalikan instance lain.")
+				}
+				report("Android Klikpro sudah aktif; menggunakan perangkat yang sama.")
+			} else {
+				if e:=launch(c);e!=nil{return e}
+				ui(func(){owned=true})
+				report("Boot Android 14 dengan profil "+profiles[c.Profile].name+".")
+			}
+			x,e:=waitReady(c,180*time.Second)
+			if e!=nil{return e}
+			report("Android dan ADB siap.")
+			ui(func(){
+				h:=uintptr(x.hwnd)
+				if findWindow().hwnd!=x.hwnd {log("Jendela Android telah ditutup.");return}
+				// This is a one-way presentation, not the manual fullscreen toggle.
+				if c.AutoFullscreen && fullscreenWindow!=h && !fillsMonitor(h) {
+					if err:=fullscreen(x);err!=nil{log(err.Error());show.Call(h,3)}else{log("Fullscreen aktif.")}
+				}
+				show.Call(hwnd,6)
+				if r,_,_:=u.NewProc("IsIconic").Call(h);r!=0 {show.Call(h,9)}
+				show.Call(h,5)
+				setforeground.Call(h)
+				log("Alt+Tab atau taskbar Klikpro untuk membuka panel APK.")
+			})
+			return nil
+		})
 	})
 }
 func stopEngine(c config) error {
@@ -482,7 +516,7 @@ func click(id int) {
 		save()
 		refreshLabels()
 	case idHelp:
-		dlgMsg("1. Klik Setup Android dan terima lisensi di console.\r\n2. Aktifkan Windows Hypervisor Platform dan virtualisasi BIOS, lalu restart jika diperlukan.\r\n3. Pilih Eco dan Jalankan Android. Alt+Tab untuk kembali. Klik Fullscreen untuk toggle.\r\n4. Tarik satu APK ke launcher atau klik Instal APK.\r\n5. Cek status, screenshot, dan ekspor Logcat.\r\n6. Hentikan Android sebelum memindahkan folder Data.\r\n\r\nTidak membutuhkan Android Studio atau LDPlayer. Google APIs image tanpa Play Store. FPS 30 adalah target konfigurasi; ukur di Windows.",0x40)
+		dlgMsg("Buka KlikproAndroid.exe: Android dijalankan otomatis. Pada penggunaan pertama saja, setujui unduhan dan lisensi SDK. Jika WHPX/virtualisasi belum aktif, ikuti panduan WHPX dan restart.\r\n\r\nAlt+Tab atau taskbar untuk kembali ke panel APK. Tarik satu APK atau klik Instal APK. Fullscreen untuk toggle. Hentikan Android sebelum memindahkan Data.\r\n\r\nTanpa LDPlayer/Android Studio. Google APIs image tanpa Play Store.",0x40)
 	}
 }
 
@@ -519,7 +553,7 @@ func layout() {
 	child("STATIC", "KLIKPRO ANDROID PORTABLE  |  v"+version, 0, 20, 16, 740, 30, 0)
 	child("STATIC", "Single Android  •  APK Testing  •  Low resource", 0, 20, 48, 740, 24, 0)
 	engineLabel = child("STATIC", "", 0, 20, 84, 740, 42, 0)
-	button("Setup Android", 20, 126, 174, idEngine)
+	button("Siapkan / perbaiki engine", 20, 126, 174, idEngine)
 	button("Panduan WHPX", 204, 126, 174, idSite)
 	button("Cek status / resource", 388, 126, 174, idStatus)
 	button("Panduan", 572, 126, 174, idHelp)
@@ -544,10 +578,13 @@ func layout() {
 	sh.NewProc("DragAcceptFiles").Call(logbox, 0)
 	refreshLabels()
 	log("Launcher siap. Tidak ada proses pemantau yang berjalan terus-menerus.")
-	if !installed(){log("Engine belum tersedia. Klik Setup Android.")}else{log("Engine lokal ditemukan. Klik Cek status atau Jalankan Android.")}
+	if !installed(){log("Penggunaan pertama: setup otomatis jika disetujui.")}else{log("Engine lokal ditemukan; Android akan dibuka otomatis.")}
 }
 func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	switch m {
+	case wmAutoStart:
+		if busy || wp==1 {show.Call(hwnd,9);setforeground.Call(hwnd)} else {start()}
+		return 0
 	case wmCommand:
 		click(int(wp & 0xffff))
 		return 0
@@ -578,7 +615,14 @@ func main() {
 	defer runtime.UnlockOSThread()
 	u.NewProc("SetProcessDPIAware").Call()
 	mutex,_,err:=k.NewProc("CreateMutexW").Call(0,0,uintptr(unsafe.Pointer(w("Local\\KlikproAndroidPortable"))))
-	if mutex==0 || err==syscall.Errno(183){dlgMsg("Launcher Klikpro sudah aktif atau mutex gagal.",0x30);if mutex!=0{k.NewProc("CloseHandle").Call(mutex)};return}
+	toolsOnly:=len(os.Args)>1 && os.Args[1]=="--tools"
+	if mutex==0 {dlgMsg("Tidak dapat membuka launcher.",0x30);return}
+	if err==syscall.Errno(183){
+		existing,_,_:=u.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(w("KlikproAndroidPortableWindow"))),0)
+		if existing!=0 {var mode uintptr;if toolsOnly{mode=1};post.Call(existing,wmAutoStart,mode,0)} else {dlgMsg("Klikpro sedang membuka. Gunakan taskbar untuk kembali.",0x40)}
+		k.NewProc("CloseHandle").Call(mutex)
+		return
+	}
 	defer k.NewProc("CloseHandle").Call(mutex)
 	cfg = loadConfig()
 	hinst, _, _ := k.NewProc("GetModuleHandleW").Call(0)
@@ -599,6 +643,7 @@ func main() {
 	layout()
 	show.Call(hwnd, 5)
 	u.NewProc("UpdateWindow").Call(hwnd)
+	if !toolsOnly {post.Call(hwnd,wmAutoStart,0,0)}
 	var m msg
 	for {
 		r, _, _ := u.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)

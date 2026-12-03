@@ -156,17 +156,42 @@ func waitReady(c config,limit time.Duration)(instance,error){
 	for time.Now().Before(end){if x,e:=ready(c);e==nil{return x,nil};time.Sleep(2*time.Second)}
 	return instance{},errors.New("Boot belum terkonfirmasi. Lihat Logs/*.engine.txt; jika jendela Android masih aktif, gunakan Cek status atau tutup jendelanya.")
 }
-func setupAndroid(c config) error {
-	if running(){return errors.New("Tutup Android sebelum setup.")}
-	path:=local("Setup-Android.ps1")
-	if !exists(path){return errors.New("Setup-Android.ps1 tidak ditemukan. Ekstrak paket ZIP lengkap.")}
+// Create a real interactive console without os/exec's default NUL standard handles.
+// Licenses are accepted by the user, never by the launcher.
+func runSetupConsole(path string) error {
 	root:=os.Getenv("SystemRoot")
 	if root==""{return errors.New("SystemRoot tidak ditemukan")}
-	cmd:=exec.Command(filepath.Join(root,"System32","WindowsPowerShell","v1.0","powershell.exe"),"-NoProfile","-ExecutionPolicy","RemoteSigned","-File",path)
-	cmd.Dir=baseDir();cmd.SysProcAttr=&syscall.SysProcAttr{CreationFlags:0x10}
-	if e:=cmd.Run();e!=nil{return fmt.Errorf("Setup belum selesai: %w. Baca log setup dan periksa lisensi/unduhan.",e)}
+	exe:=filepath.Join(root,"System32","WindowsPowerShell","v1.0","powershell.exe")
+	args:=[]string{exe,"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",path}
+	for i,arg:=range args{args[i]=syscall.EscapeArg(arg)}
+	app,e:=syscall.UTF16PtrFromString(exe);if e!=nil{return e}
+	command,e:=syscall.UTF16FromString(strings.Join(args," "));if e!=nil{return e}
+	dir,e:=syscall.UTF16PtrFromString(baseDir());if e!=nil{return e}
+	si:=syscall.StartupInfo{Cb:uint32(unsafe.Sizeof(syscall.StartupInfo{}))}
+	var pi syscall.ProcessInformation
+	if e=syscall.CreateProcess(app,&command[0],nil,nil,false,0x10,nil,dir,&si,&pi);e!=nil{return e}
+	defer syscall.CloseHandle(pi.Process)
+	defer syscall.CloseHandle(pi.Thread)
+	result,e:=syscall.WaitForSingleObject(pi.Process,0xffffffff)
+	if e!=nil{return e};if result!=0{return fmt.Errorf("Setup console wait result: %d",result)}
+	var code uint32
+	if e=syscall.GetExitCodeProcess(pi.Process,&code);e!=nil{return e}
+	if code!=0{return fmt.Errorf("Setup berhenti (exit %d); periksa Logs/setup-android.txt dan lisensi.",code)}
+	return nil
+}
+func setupAndroid(c config) error {
+	if running(){return errors.New("Tutup Android sebelum setup.")}
+	// Script comes from this executable and is created locally. PSScriptRoot must be the app folder.
+	f,e:=os.CreateTemp(baseDir(),"klikpro-setup-*.ps1")
+	if e!=nil{return fmt.Errorf("Folder aplikasi tidak dapat ditulis: %w",e)}
+	path:=f.Name()
+	defer os.Remove(path)
+	_,e=f.Write(embeddedSetup)
+	closeErr:=f.Close()
+	if e!=nil{return e};if closeErr!=nil{return closeErr}
+	if e=runSetupConsole(path);e!=nil{return e}
 	if !installed(){return errors.New("Setup selesai tetapi komponen wajib belum lengkap.")}
-	report("Engine resmi dan Android 14 siap. Klik Jalankan Android.")
+	report("Engine resmi dan Android 14 siap.")
 	return nil
 }
 func dataFile(folder,ext string)(string,error){

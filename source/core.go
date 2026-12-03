@@ -12,7 +12,7 @@ import (
 	"unicode/utf16"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 const avdName = "Klikpro_API34"
 const serial = "emulator-5580"
 
@@ -214,4 +214,13 @@ func len8(b []byte) (int, int, bool) {
 		return 0, 0, false
 	}
 	return int(b[0]&0x7f)<<8 | int(b[1]), 2, true
+}
+
+// prepareStartup skips setup on every subsequent run. It never boots an incomplete SDK.
+func prepareStartup(isReady func() bool, setup func() error, boot func() error) error {
+	if !isReady() {
+		if err := setup(); err != nil { return err }
+		if !isReady() { return errors.New("Setup belum lengkap; Android tidak dijalankan.") }
+	}
+	return boot()
 }
