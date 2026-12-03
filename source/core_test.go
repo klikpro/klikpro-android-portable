@@ -141,3 +141,13 @@ func TestSetupChecksumRegression(t *testing.T) {
 	}
 	if strings.Contains(s,"$hashResponse.Content") || strings.Contains(s,"aka.ms/download-jdk") {t.Fatal("obsolete JDK checksum lookup")}
 }
+
+func TestNativeBootstrapScript(t *testing.T) {
+	s:=string(embeddedSetup)
+	if strings.Contains(s,"Expand-Archive") || strings.Contains(s,"Remove-Item -LiteralPath $extract") {
+		t.Fatal("legacy long-path-sensitive extraction")
+	}
+	for _,want:=range []string{"Install-BootstrapComponent 'jdk' $pkg.Hash","Install-BootstrapComponent 'tools' $toolsHash","--bootstrap-install","$p.ExitCode"} {
+		if !strings.Contains(s,want){t.Fatalf("native bootstrap missing %s",want)}
+	}
+}

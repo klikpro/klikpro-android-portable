@@ -1,7 +1,7 @@
 # Klikpro Android Portable - download official SDK components into this folder.
 # No Android Studio, no LDPlayer, no global Java installation.
 [CmdletBinding()]
-param([switch]$BootstrapOnly)
+param([switch]$BootstrapOnly, [Parameter(Mandatory=$true)][string]$LauncherExe)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -85,6 +85,19 @@ function Get-VerifiedArchive([string]$url, [string]$dest, [string]$hash) {
     throw "Download/verification failed for $url : $last"
 }
 
+function Install-BootstrapComponent([string]$kind, [string]$hash) {
+    if (!(Test-Path -LiteralPath $LauncherExe -PathType Leaf)) { throw 'Klikpro executable not found for native ZIP extraction.' }
+    $nativeError = Join-Path $logs 'bootstrap-extract-error.txt'
+    if (Test-Path -LiteralPath $nativeError) { Remove-Item -LiteralPath $nativeError -Force }
+    Write-Host "Extracting $kind with native long-path support..."
+    $p = Start-Process -FilePath $LauncherExe -ArgumentList @('--bootstrap-install',$kind,$hash) -Wait -PassThru
+    if ($p.ExitCode -ne 0) {
+        $detail = if (Test-Path -LiteralPath $nativeError) { Get-Content -LiteralPath $nativeError -Raw } else { "exit $($p.ExitCode)" }
+        throw "Native ZIP installation failed ($kind): $detail"
+    }
+    Write-Host "Native extraction verified: $kind"
+}
+
 try {
     foreach ($dir in @($sdk,$avdHome,$androidHome,$logs,$work)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -97,7 +110,7 @@ try {
     $drive = Get-Item -LiteralPath $root
     $requiredFree = if ($BootstrapOnly) { 2GB } else { 15GB }
     if ($drive.PSDrive.Free -lt $requiredFree) { throw 'Not enough free disk space for setup.' }
-    Write-Host 'Klikpro Android Portable v0.2.2 | Setup Android 14' -ForegroundColor Cyan
+    Write-Host 'Klikpro Android Portable v0.2.3 | Setup Android 14' -ForegroundColor Cyan
     Write-Host 'Official Google SDK packages and Eclipse Temurin OpenJDK 21 are downloaded to Engine.'
     Write-Host 'No permanent Windows changes are made by this script.'
     Write-Host 'Review and accept the Android SDK licenses yourself when prompted.'
@@ -107,15 +120,7 @@ try {
         $pkg = Get-TemurinPackage
         $archive = Join-Path $work 'jdk.zip'
         Get-VerifiedArchive $pkg.Url $archive $pkg.Hash
-        $extract = Join-Path $work 'jdk-unpack'
-        if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
-        Expand-Archive -LiteralPath $archive -DestinationPath $extract
-        $dir = @(Get-ChildItem -LiteralPath $extract -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\java.exe') })
-        if ($dir.Count -ne 1) { throw 'Unexpected JDK archive structure.' }
-        if (Test-Path -LiteralPath $jdk) { Remove-Item -LiteralPath $jdk -Recurse -Force }
-        Move-Item -LiteralPath $dir[0].FullName -Destination $jdk
-        Remove-Item -LiteralPath $archive -Force
-        Remove-Item -LiteralPath $extract -Recurse -Force
+        Install-BootstrapComponent 'jdk' $pkg.Hash
     }
     $stage = 'Google command-line tools bootstrap'
     $latest = Join-Path $sdk 'cmdline-tools\latest'
@@ -124,15 +129,7 @@ try {
     if (!(Test-Path -LiteralPath $manager) -or !(Test-Path -LiteralPath $avdManager)) {
         $archive = Join-Path $work 'cmdline-tools.zip'
         Get-VerifiedArchive $toolsUrl $archive $toolsHash
-        $extract = Join-Path $work 'tools-unpack'
-        if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
-        Expand-Archive -LiteralPath $archive -DestinationPath $extract
-        if (!(Test-Path -LiteralPath (Join-Path $extract 'cmdline-tools\bin\sdkmanager.bat'))) { throw 'Unexpected SDK archive structure.' }
-        New-Item -ItemType Directory -Path (Split-Path $latest) -Force | Out-Null
-        if (Test-Path -LiteralPath $latest) { Remove-Item -LiteralPath $latest -Recurse -Force }
-        Move-Item -LiteralPath (Join-Path $extract 'cmdline-tools') -Destination $latest
-        Remove-Item -LiteralPath $archive -Force
-        Remove-Item -LiteralPath $extract -Recurse -Force
+        Install-BootstrapComponent 'tools' $toolsHash
     }
     $env:JAVA_HOME = $jdk
     $env:ANDROID_HOME = $sdk

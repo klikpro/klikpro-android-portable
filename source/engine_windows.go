@@ -162,7 +162,8 @@ func runSetupConsole(path string) error {
 	root:=os.Getenv("SystemRoot")
 	if root==""{return errors.New("SystemRoot tidak ditemukan")}
 	exe:=filepath.Join(root,"System32","WindowsPowerShell","v1.0","powershell.exe")
-	args:=[]string{exe,"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",path}
+	launcher,e:=os.Executable();if e!=nil{return e}
+	args:=[]string{exe,"-NoLogo","-NoProfile","-ExecutionPolicy","RemoteSigned","-File",path,"-LauncherExe",launcher}
 	for i,arg:=range args{args[i]=syscall.EscapeArg(arg)}
 	app,e:=syscall.UTF16PtrFromString(exe);if e!=nil{return e}
 	command,e:=syscall.UTF16FromString(strings.Join(args," "));if e!=nil{return e}

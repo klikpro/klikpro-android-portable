@@ -39,18 +39,6 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path source/Setup-Android.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Format-List; throw "Setup script syntax failed" }
-      - name: Verify real JDK and Android SDK bootstrap (PowerShell 5.1)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $temp = Join-Path $env:RUNNER_TEMP 'KlikproBootstrapSmoke'
-          New-Item -ItemType Directory -Path $temp -Force | Out-Null
-          Copy-Item source/Setup-Android.ps1 -Destination (Join-Path $temp 'Setup-Android.ps1')
-          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $temp 'Setup-Android.ps1') -BootstrapOnly
-          if ($LASTEXITCODE -ne 0) { throw "Verified bootstrap failed (exit $LASTEXITCODE)." }
-          if (!(Test-Path (Join-Path $temp 'Engine\JDK\bin\java.exe'))) { throw "Missing Java executable" }
-          if (!(Test-Path (Join-Path $temp 'Engine\SDK\cmdline-tools\latest\bin\sdkmanager.bat'))) { throw "Missing SDK manager" }
-          if (!(Select-String -Path (Join-Path $temp 'Logs\setup-android.txt') -Pattern 'BOOTSTRAP VERIFIED' -Quiet)) { throw "Missing bootstrap completion marker" }
       - name: Build portable launcher
         working-directory: source
         env:
@@ -67,6 +55,23 @@ jobs:
           if ($bytes[0] -ne 77 -or $bytes[1] -ne 90 -or $pe -lt 64 -or ($pe + 6) -gt $bytes.Length) { throw "Not a PE executable" }
           if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Not Windows x64" }
           Write-Host "Windows x64 PE verified: $($exe.Length) bytes"
+      - name: Verify real downloads and long-path recovery (PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = Join-Path $env:RUNNER_TEMP 'Users\Administrator\Downloads\KlikproAndroid-OneClick-Windows-x64'
+          New-Item -ItemType Directory -Path $temp -Force | Out-Null
+          $old = Join-Path $temp 'Engine\.setup-temp\tools-unpack\cmdline-tools\bin'
+          New-Item -ItemType Directory -Path $old -Force | Out-Null
+          Set-Content (Join-Path $old 'partial.txt') 'old partial extraction'
+          Copy-Item source/Setup-Android.ps1 -Destination (Join-Path $temp 'Setup-Android.ps1')
+          Copy-Item KlikproAndroid.exe -Destination (Join-Path $temp 'KlikproAndroid.exe')
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $temp 'Setup-Android.ps1') -BootstrapOnly -LauncherExe (Join-Path $temp 'KlikproAndroid.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Verified bootstrap failed (exit $LASTEXITCODE)." }
+          if (!(Test-Path (Join-Path $temp 'Engine\JDK\bin\java.exe'))) { throw "Missing Java executable" }
+          if (!(Test-Path (Join-Path $temp 'Engine\SDK\cmdline-tools\latest\bin\sdkmanager.bat'))) { throw "Missing SDK manager" }
+          if (!(Select-String -Path (Join-Path $temp 'Logs\setup-android.txt') -Pattern 'BOOTSTRAP VERIFIED' -Quiet)) { throw "Missing bootstrap completion marker" }
+          if (!(Select-String -Path (Join-Path $temp 'Logs\setup-android.txt') -Pattern 'Native extraction verified: tools' -Quiet)) { throw "Native extraction was not verified" }
       - name: Package and verify
         run: |
           $ErrorActionPreference = "Stop"
@@ -79,7 +84,7 @@ jobs:
           Copy-Item source, Engine -Destination $stage -Recurse
           $hash = (Get-FileHash (Join-Path $stage "KlikproAndroid.exe") -Algorithm SHA256).Hash.ToLower()
           "$hash  KlikproAndroid.exe" | Set-Content (Join-Path $stage "SHA256.txt") -Encoding ascii
-          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "JDK and command-line SDK download/verification: PASS", "Android image installation and runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
+          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "JDK and command-line SDK download/verification: PASS", "Native extraction and long-path retry: PASS", "Android image installation and runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
           New-Item -ItemType Directory -Path direct -Force | Out-Null
           Copy-Item (Join-Path $stage "KlikproAndroid.exe"), (Join-Path $stage "SHA256.txt") -Destination direct
           $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_Portable_v$($version)_Windows_x64.zip"
@@ -87,7 +92,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
-            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/README.txt","source/Setup-Android.ps1","source/setup_embed.go")) {
+            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/README.txt","source/Setup-Android.ps1","source/setup_embed.go","source/bootstrap.go","source/bootstrap_test.go")) {
               $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "Klikpro Android Portable/$file" }
               if (-not $entry -or $entry.Length -eq 0) { throw "Missing file in ZIP: $file" }
             }
@@ -98,7 +103,7 @@ jobs:
           $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
           "### Windows portable build v$version" >> $env:GITHUB_STEP_SUMMARY
-          "Unit tests, vet, real JDK/SDK bootstrap, Windows x64 compile and ZIP verification passed. Android image installation and runtime not tested." >> $env:GITHUB_STEP_SUMMARY
+          "Unit tests, vet, real JDK/SDK bootstrap with long-path recovery, Windows x64 compile and ZIP verification passed. Android image installation and runtime not tested." >> $env:GITHUB_STEP_SUMMARY
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v4
         with:

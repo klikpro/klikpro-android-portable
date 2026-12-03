@@ -611,6 +611,15 @@ func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	return r
 }
 func main() {
+	if len(os.Args)>1 && os.Args[1]=="--bootstrap-install" {
+		if len(os.Args)!=4 {os.Exit(2)}
+		if err:=installBootstrap(baseDir(),os.Args[2],os.Args[3]);err!=nil{
+			_ = os.MkdirAll(local("Logs"),0700)
+			_ = os.WriteFile(local("Logs","bootstrap-extract-error.txt"),[]byte(err.Error()),0600)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	u.NewProc("SetProcessDPIAware").Call()

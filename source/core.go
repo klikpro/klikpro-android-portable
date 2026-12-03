@@ -12,7 +12,7 @@ import (
 	"unicode/utf16"
 )
 
-const version = "0.2.2"
+const version = "0.2.3"
 const avdName = "Klikpro_API34"
 const serial = "emulator-5580"
 

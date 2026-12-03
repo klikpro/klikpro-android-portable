@@ -1,4 +1,4 @@
-# Klikpro Android Portable v0.2.2
+# Klikpro Android Portable v0.2.3
 
 Aplikasi native Windows x64 untuk belajar dan menguji APK, dengan satu perangkat Android 14 x86-64. Tidak menggunakan LDPlayer atau Android Studio. Engine resmi Google Android Emulator (berbasis QEMU) dan SDK dipasang ke folder lokal saat setup pertama, bukan didistribusikan ulang.
 
@@ -54,3 +54,7 @@ Versi 0.1.0 berbasis LDPlayer tidak digunakan lagi; kode lama tetap ada dalam ri
 ## Perbaikan v0.2.2
 
 Memperbaiki `Invalid published SHA256` pada bootstrap Java. Gunakan API resmi Eclipse Adoptium untuk mendapatkan URL arsip Temurin JDK 21 dan checksum dari satu rilis. Download/metadata dicoba ulang hingga tiga kali. Hash tetap wajib cocok sebelum ekstraksi. Kesalahan tahap setup tampil langsung di launcher dan Logs/setup-error.txt. Ganti EXE lama di folder yang sama; jangan hapus Engine/Data. CI menjalankan bootstrap asli dengan PowerShell 5.1 tanpa menerima lisensi Android secara otomatis.
+
+## Perbaikan v0.2.3
+
+Ekstraksi JDK/Google tools sekarang menggunakan extractor Go native yang ditanamkan dalam EXE, bukan Expand-Archive PowerShell 5.1. Mendukung path Windows di atas 260 karakter tanpa mengubah registry. ZIP yang sudah diunduh digunakan kembali jika hash sesuai; staging baru menghindari sisa ekstraksi gagal. Data Android tidak dihapus. CI menguji file panjang, checksum salah, penolakan path berbahaya, serta unduhan dan sdkmanager nyata dalam folder bertingkat menyerupai Downloads.
