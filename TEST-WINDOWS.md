@@ -1,4 +1,4 @@
-# Checklist uji Windows v0.2.1
+# Checklist uji Windows v0.2.2
 
 - [ ] Periksa ZIP dan SHA256; jalankan launcher Windows x64.
 - [ ] Klik EXE saja dari folder baru: prompt unduhan muncul, console lisensi dapat menerima input, setup selesai lalu Android otomatis boot.
@@ -16,4 +16,4 @@
 - [ ] Pindahkan folder setelah stop ke PC kedua; uji WHPX dan path data.
 - [ ] Jika boot gagal, periksa Logs/*.engine.txt dan setup-android.txt.
 
-CI tidak menjalankan setup unduhan penuh, virtualisasi, ADB, benchmark, atau UI interaktif.
+CI menjalankan unduhan nyata, pemeriksaan SHA256 dan ekstraksi JDK/command-line tools serta sdkmanager --version di PowerShell 5.1. CI tidak menerima lisensi atau memasang image Android, tidak menjalankan virtualisasi, ADB, benchmark, atau UI interaktif.

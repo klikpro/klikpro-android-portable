@@ -133,3 +133,11 @@ func TestEmbeddedSetup(t *testing.T) {
 		t.Fatal("setup must return automatically")
 	}
 }
+
+func TestSetupChecksumRegression(t *testing.T) {
+	s:=string(embeddedSetup)
+	for _, want:=range []string{"Invoke-RestMethod -Uri $jdkApi", "api.adoptium.net/v3/assets/latest/21/hotspot", "$pkg.checksum", "Get-VerifiedArchive $pkg.Url $archive $pkg.Hash", "BOOTSTRAP VERIFIED", "setup-error.txt"} {
+		if !strings.Contains(s,want){t.Fatalf("setup regression: missing %s",want)}
+	}
+	if strings.Contains(s,"$hashResponse.Content") || strings.Contains(s,"aka.ms/download-jdk") {t.Fatal("obsolete JDK checksum lookup")}
+}

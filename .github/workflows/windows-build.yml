@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -39,6 +39,18 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path source/Setup-Android.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Format-List; throw "Setup script syntax failed" }
+      - name: Verify real JDK and Android SDK bootstrap (PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = Join-Path $env:RUNNER_TEMP 'KlikproBootstrapSmoke'
+          New-Item -ItemType Directory -Path $temp -Force | Out-Null
+          Copy-Item source/Setup-Android.ps1 -Destination (Join-Path $temp 'Setup-Android.ps1')
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File (Join-Path $temp 'Setup-Android.ps1') -BootstrapOnly
+          if ($LASTEXITCODE -ne 0) { throw "Verified bootstrap failed (exit $LASTEXITCODE)." }
+          if (!(Test-Path (Join-Path $temp 'Engine\JDK\bin\java.exe'))) { throw "Missing Java executable" }
+          if (!(Test-Path (Join-Path $temp 'Engine\SDK\cmdline-tools\latest\bin\sdkmanager.bat'))) { throw "Missing SDK manager" }
+          if (!(Select-String -Path (Join-Path $temp 'Logs\setup-android.txt') -Pattern 'BOOTSTRAP VERIFIED' -Quiet)) { throw "Missing bootstrap completion marker" }
       - name: Build portable launcher
         working-directory: source
         env:
@@ -67,7 +79,7 @@ jobs:
           Copy-Item source, Engine -Destination $stage -Recurse
           $hash = (Get-FileHash (Join-Path $stage "KlikproAndroid.exe") -Algorithm SHA256).Hash.ToLower()
           "$hash  KlikproAndroid.exe" | Set-Content (Join-Path $stage "SHA256.txt") -Encoding ascii
-          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "Android runtime and setup downloads: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
+          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "JDK and command-line SDK download/verification: PASS", "Android image installation and runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
           New-Item -ItemType Directory -Path direct -Force | Out-Null
           Copy-Item (Join-Path $stage "KlikproAndroid.exe"), (Join-Path $stage "SHA256.txt") -Destination direct
           $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_Portable_v$($version)_Windows_x64.zip"
@@ -86,7 +98,7 @@ jobs:
           $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
           "### Windows portable build v$version" >> $env:GITHUB_STEP_SUMMARY
-          "Unit tests, vet, Windows x64 compile and ZIP verification passed. Android runtime and setup downloads not tested." >> $env:GITHUB_STEP_SUMMARY
+          "Unit tests, vet, real JDK/SDK bootstrap, Windows x64 compile and ZIP verification passed. Android image installation and runtime not tested." >> $env:GITHUB_STEP_SUMMARY
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v4
         with:

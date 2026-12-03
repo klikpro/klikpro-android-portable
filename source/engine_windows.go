@@ -189,7 +189,15 @@ func setupAndroid(c config) error {
 	_,e=f.Write(embeddedSetup)
 	closeErr:=f.Close()
 	if e!=nil{return e};if closeErr!=nil{return closeErr}
-	if e=runSetupConsole(path);e!=nil{return e}
+	_ = os.Remove(local("Logs","setup-error.txt"))
+	if e=runSetupConsole(path);e!=nil{
+		if b,readErr:=os.ReadFile(local("Logs","setup-error.txt"));readErr==nil{
+			detail:=strings.TrimSpace(strings.TrimPrefix(string(b),"\uFEFF"))
+			if len(detail)>1600{detail=detail[:1600]}
+			if detail!=""{return fmt.Errorf("%s\n%s",detail,e)}
+		}
+		return e
+	}
 	if !installed(){return errors.New("Setup selesai tetapi komponen wajib belum lengkap.")}
 	report("Engine resmi dan Android 14 siap.")
 	return nil
