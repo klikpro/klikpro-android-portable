@@ -1,21 +1,17 @@
-name: Build Windows x64
+name: Build LDPlayer One Click
 
 on:
   push:
-    branches: [main]
+    branches: [ldplayer-portable]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: windows-build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     defaults:
       run:
         shell: pwsh
@@ -28,12 +24,11 @@ jobs:
       - name: Test and vet
         working-directory: source
         run: |
-          go version
           go test -v -count=1 ./...
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
           go vet ./...
           if ($LASTEXITCODE -ne 0) { throw "Vet failed" }
-      - name: Build portable launcher
+      - name: Build Windows native
         working-directory: source
         env:
           GOOS: windows
@@ -42,47 +37,53 @@ jobs:
         run: |
           go build -trimpath -ldflags="-H=windowsgui -s -w" -o ../KlikproAndroid.exe .
           if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-          $exe = Get-Item ../KlikproAndroid.exe
-          if ($exe.Length -lt 1024) { throw "Invalid executable" }
-          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
-          $pe = [BitConverter]::ToInt32($bytes, 60)
-          if ($bytes[0] -ne 77 -or $bytes[1] -ne 90 -or $pe -lt 64 -or ($pe + 6) -gt $bytes.Length) { throw "Not a PE executable" }
-          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Not Windows x64" }
-          Write-Host "Windows x64 PE verified: $($exe.Length) bytes"
+      - name: Verify PE and official installer signature
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path KlikproAndroid.exe).Path
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes,60)
+          if ($bytes[0] -ne 77 -or $bytes[1] -ne 90 -or $pe -lt 64 -or ($pe+6) -gt $bytes.Length) { throw "Invalid executable" }
+          if ([BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664) { throw "Not Windows x64" }
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-installer' -Wait -PassThru
+          if (Test-Path Logs/ldplayer-start.log) { Get-Content Logs/ldplayer-start.log }
+          if ($p.ExitCode -ne 0) { throw "Official installer download/signature check failed" }
+          if (!(Select-String -Path Logs/ldplayer-start.log -Pattern 'INSTALLER VERIFIED' -Quiet)) { throw "Missing verification marker" }
       - name: Package and verify
         run: |
-          $ErrorActionPreference = "Stop"
-          $version = [regex]::Match((Get-Content source/core.go -Raw), 'const version = "([0-9.]+)"').Groups[1].Value
-          if (-not $version) { throw "Version not found" }
-          $stage = Join-Path $env:RUNNER_TEMP "Klikpro Android Portable"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item KlikproAndroid.exe, README.md, TEST-WINDOWS.md -Destination $stage
-          Copy-Item source, Engine -Destination $stage -Recurse
-          $hash = (Get-FileHash (Join-Path $stage "KlikproAndroid.exe") -Algorithm SHA256).Hash.ToLower()
-          "$hash  KlikproAndroid.exe" | Set-Content (Join-Path $stage "SHA256.txt") -Encoding ascii
-          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "LDPlayer runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
-          $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_Portable_v$($version)_Windows_x64.zip"
-          Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal -Force
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content source/core.go -Raw),'const version = "([0-9.]+)"').Groups[1].Value
+          if (!$version) { throw "Version missing" }
+          New-Item -ItemType Directory direct,dist -Force | Out-Null
+          Copy-Item KlikproAndroid.exe -Destination direct
+          $hash = (Get-FileHash direct/KlikproAndroid.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  KlikproAndroid.exe" | Set-Content direct/SHA256.txt -Encoding ascii
+          Copy-Item README.md -Destination direct
+          $stage = Join-Path $env:RUNNER_TEMP 'Klikpro Android LDPlayer'
+          New-Item -ItemType Directory $stage -Force | Out-Null
+          Copy-Item KlikproAndroid.exe,README.md,TEST-WINDOWS.md -Destination $stage
+          Copy-Item source -Destination $stage -Recurse
+          Copy-Item direct/SHA256.txt -Destination $stage
+          @("Commit: $env:GITHUB_SHA","Version: $version","Tests/vet/build: PASS","Official installer download and Authenticode: PASS","LDPlayer installation, driver, boot and fullscreen: NOT TESTED","Engine not bundled") | Set-Content (Join-Path $stage 'BUILD-INFO.txt')
+          $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_LDPlayer_v$version.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          $archive=[IO.Compression.ZipFile]::OpenRead($zip)
           try {
-            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/LDPlayer/README.txt")) {
-              $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "Klikpro Android Portable/$file" }
-              if (-not $entry -or $entry.Length -eq 0) { throw "Missing file in ZIP: $file" }
+            foreach ($n in @('KlikproAndroid.exe','SHA256.txt','README.md','source/core.go','source/engine_windows.go','source/main_windows.go')) {
+              if (!($archive.Entries | Where-Object {$_.FullName.Replace('\','/') -eq "Klikpro Android LDPlayer/$n"})) { throw "Missing $n" }
             }
-            if ($archive.Entries | Where-Object { $_.FullName -match '(?i)\.(dll|sys|apk|ldbk)$' }) { throw "Unexpected engine or user data in ZIP" }
-          } finally {
-            $archive.Dispose()
-          }
-          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
-          "### Windows portable build v$version" >> $env:GITHUB_STEP_SUMMARY
-          "Unit tests, vet, Windows x64 compile and ZIP verification passed. LDPlayer runtime not tested." >> $env:GITHUB_STEP_SUMMARY
-      - name: Upload portable ZIP
-        uses: actions/upload-artifact@v4
+          } finally {$archive.Dispose()}
+          "Build, tests and official installer signature verification passed. Engine installation/runtime not tested." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
         with:
-          name: Klikpro-Android-Portable-Windows-x64
+          name: KlikproAndroid-LDPlayer-OneClick-Windows-x64
+          path: direct/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KlikproAndroid-LDPlayer-Source-Package
           path: dist/*
           if-no-files-found: error
           retention-days: 30
