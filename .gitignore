@@ -1,11 +1,12 @@
 /KlikproAndroid.exe
 /config.json
 /config.json.tmp
-/Backup/
+/Data/
 /Logs/
 /Screenshots/
+/Backup/
 /dist/
-/Engine/LDPlayer/*
-!/Engine/LDPlayer/README.txt
+/Engine/*
+!/Engine/README.txt
 *.apk
 *.ldbk

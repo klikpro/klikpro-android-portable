@@ -8,20 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 )
 
-const version = "0.1.0"
-const idx = "0"
+const version = "0.2.0"
+const avdName = "Klikpro_API34"
+const serial = "emulator-5580"
 
 type profile struct{ name, cpu, mem, res string }
 
 var profiles = []profile{{"Eco", "2", "2048", "1280,720,160"}, {"Balanced", "4", "4096", "1920,1080,240"}}
 
 func (p profile) args() []string {
-	return []string{"modify", "--index", idx, "--cpu", p.cpu, "--memory", p.mem, "--resolution", p.res, "--root", "0", "--autorotate", "1"}
+	return []string{"-avd", avdName, "-port", "5580", "-cores", p.cpu, "-memory", p.mem, "-gpu", "host", "-accel", "on", "-no-snapshot", "-no-boot-anim", "-no-audio"}
 }
 
 type instance struct {
@@ -32,50 +32,9 @@ type instance struct {
 	pid, vmPID uint32
 }
 
-func parseList(s string) []instance {
-	var out []instance
-	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
-		p := strings.Split(strings.TrimSpace(l), ",")
-		if len(p) < 7 {
-			continue
-		}
-		n, e := strconv.Atoi(strings.TrimSpace(p[0]))
-		if e != nil || n < 0 || n == 99999 {
-			continue
-		}
-		h, e1 := strconv.ParseUint(strings.TrimSpace(p[2]), 10, 64)
-		b, e2 := strconv.ParseUint(strings.TrimSpace(p[3]), 10, 64)
-		a := strings.TrimSpace(p[4])
-		if a != "0" && a != "1" {
-			continue
-		}
-		parsePID := func(t string) uint32 { v, _ := strconv.ParseUint(strings.TrimSpace(t), 10, 32); return uint32(v) }
-		if e1 != nil {
-			h = 0
-		}
-		if e2 != nil {
-			b = 0
-		}
-		out = append(out, instance{n, p[1], h, b, a == "1", parsePID(p[5]), parsePID(p[6])})
-	}
-	return out
-}
-func target(xs []instance) (instance, error) {
-	for _, x := range xs {
-		if x.index == 0 {
-			return x, nil
-		}
-	}
-	return instance{}, errors.New("Instance 0 tidak ditemukan. Buat instance default di LDPlayer resmi terlebih dahulu.")
-}
-func active(x instance) bool { return x.running || x.pid > 0 || x.vmPID > 0 || x.hwnd > 0 }
-func otherActive(xs []instance) bool {
-	for _, x := range xs {
-		if x.index != 0 && active(x) {
-			return true
-		}
-	}
-	return false
+func ownAVD(out string) bool {
+	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
+	return len(lines) > 0 && strings.TrimSpace(lines[0]) == avdName
 }
 func adbSuccess(out string) bool {
 	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {

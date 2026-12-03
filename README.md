@@ -1,46 +1,48 @@
-# Klikpro Android Portable v0.1.0
+# Klikpro Android Portable v0.2.0
 
-Launcher native Windows 10/11 x64 untuk pengujian APK dengan satu instance LDPlayer. Prioritas: ringan, fullscreen landscape tanpa bingkai HP, konfigurasi lokal, dan tidak ada pemantauan terus-menerus.
+Aplikasi native Windows x64 untuk belajar dan menguji APK, dengan satu perangkat Android 14 x86-64. Tidak menggunakan LDPlayer atau Android Studio. Engine resmi Google Android Emulator (berbasis QEMU) dan SDK dipasang ke folder lokal saat setup pertama, bukan didistribusikan ulang.
 
-> **Engine integration preview:** launcher portable, bukan emulator mandiri. LDPlayer resmi dan driver virtualisasinya tidak disertakan. Boot, fullscreen, kompatibilitas APK dan benchmark CPU/RAM pada Windows masih memerlukan uji nyata.
+**Status:** integration preview. CI menguji kode, kompilasi, sintaks setup, dan integritas ZIP; setup jaringan, boot Android, fullscreen dan performa pada PC nyata belum terverifikasi.
 
-## Download
+## Download dan mulai
 
-Buka [GitHub Actions](https://github.com/klikpro/klikpro-android-portable/actions), pilih build Windows x64 yang berhasil, dan unduh artifact **Klikpro-Android-Portable-Windows-x64**. Ekstrak artifact lalu ekstrak ZIP portable di dalamnya. EXE belum ditandatangani secara digital; verifikasi hash SHA256 dan source sebelum menjalankan.
+1. Ambil artifact build terbaru di [GitHub Actions](https://github.com/klikpro/klikpro-android-portable/actions). Ekstrak kedua lapisan ZIP ke folder lokal yang dapat ditulis, misalnya C:\KlikproAndroid. Jangan jalankan langsung dari ZIP. EXE belum ditandatangani; periksa SHA256.
+2. Pastikan Windows 10/11 x64, virtualisasi VT-x/AMD-V aktif di BIOS, dan **Windows Hypervisor Platform (WHPX)** aktif di Turn Windows features on or off. Restart jika diperlukan. Launcher menolak fallback virtualisasi software.
+3. Jalankan KlikproAndroid.exe dan klik **Setup Android**. Internet dan ruang disk kosong minimal 15 GB untuk proses setup awal. Ikuti prompt persetujuan lisensi Google; jangan tutup proses. SDK resmi, platform-tools, emulator, image Android, dan JDK portable diunduh otomatis. ZIP awal kecil, tetapi komponen engine dan image berukuran beberapa GB. Setup memerlukan waktu dan bandwidth.
+4. Jika PowerShell menolak script karena mark-of-the-web, verifikasi hash dan source terlebih dulu, lalu buka Properties ZIP dan gunakan Unblock sebelum ekstraksi ulang, atau Unblock-File pada Setup-Android.ps1 yang sudah diverifikasi. Tidak perlu mengubah execution policy sistem.
+5. Pilih **Eco**, klik **Jalankan Android**. Fullscreen borderless dicoba otomatis pada jendela emulator lokal. Alt+Tab kembali ke launcher; tombol Fullscreen mengembalikan ukuran sebelumnya. Jika tidak berhasil, maximize emulator secara manual; UI portrait tetap mengikuti rasio aspek dan kebijakan aplikasi.
+6. Setelah ADB siap, drag satu file APK ke launcher atau klik Instal/update APK. Instal memakai adb install -r dan tidak menghapus data aplikasi yang kompatibel. APK dengan signature berbeda tidak otomatis di-uninstall. Perintah pembukaan aplikasi dilakukan jika package diketahui.
+7. Screenshot, ekspor snapshot Logcat (termasuk crash buffer), cek CPU/RAM proses jendela emulator, buka folder Data/Logs. Tutup Android sebelum memindahkan folder. Tutup launcher untuk menghentikan perangkat yang diluncurkan dari launcher.
 
-## Penggunaan
+## Profil dan optimasi
 
-1. Instal [LDPlayer resmi](https://www.ldplayer.net/) (14 atau 9 sesuai kompatibilitas), jalankan sekali untuk membuat instance default index 0. Aktifkan ADB lokal, Low Resources jika tersedia, dan FPS 30 melalui Settings. Tutup LDPlayer.
-2. Ekstrak ZIP ke folder lokal yang bisa ditulis. Jalankan KlikproAndroid.exe.
-3. Pilih ldconsole.exe atau dnconsole.exe dari instalasi resmi jika deteksi otomatis tidak menemukan engine.
-4. Pilih profil Eco, lalu klik Jalankan Android. F11 mengaktifkan fullscreen pada LDPlayer jika Windows menolak percobaan otomatis. Alt+Tab kembali ke launcher. Rasio aspek tetap mengikuti engine.
-5. Setelah Android dan ADB siap, drag satu file .apk ke launcher atau klik Instal / update APK. Update memakai install -r, tidak menghapus data jika signature cocok; APK dengan signature berbeda tidak di-uninstall otomatis. Split APK, .apks dan .xapk belum didukung.
-6. Gunakan Cek status / resource, Screenshot, atau Ekspor Logcat. Pengukuran CPU/RAM hanya mencakup PID yang dilaporkan engine, bukan seluruh service. Ekspor logcat adalah snapshot, bukan live.
-7. Hentikan instance sebelum backup/restore. Restore mengganti data index 0 dan meminta konfirmasi. Cadangkan data sebelum mencoba restore; gunakan versi engine yang sama.
-
-## Profil
-
-| Mode | vCPU | RAM virtual | Resolusi internal |
+| Profil | vCPU | RAM virtual | Resolusi internal |
 |---|---:|---:|---|
-| Eco (default) | 2 | 2048 MB | 1280 x 720, 160 DPI |
-| Balanced | 4 | 4096 MB | 1920 x 1080, 240 DPI |
+| Eco (default) | 2 | 2048 MB | 1280 x 720, 160 dpi |
+| Balanced | 4 | 4096 MB | 1920 x 1080, 240 dpi |
 
-FPS 30, GPU acceleration, kapasitas disk dan mode Low Resources ditentukan melalui pengaturan LDPlayer resmi. Fullscreen tidak memaksa render pada resolusi monitor. Launcher mengelola hanya instance index 0; tidak menghentikan instance lain atau service bersama. Saat keluar, launcher meminta konfirmasi untuk menutup instance yang dimulainya.
+- Akselerasi VM WHPX dan GPU host wajib; tidak ada fallback CPU otomatis.
+- Android 14 Google APIs x86-64, tanpa Play Store (bukan image Play Store). Bukan HyperOS atau emulasi Snapdragon.
+- Target 30 Hz melalui hw.lcd.vsync, bukan jaminan batas FPS. Audio dan kamera virtual dimatikan pada preview ini.
+- Userdata persisten dengan disk virtual 8 GB; no-snapshot/cold boot, agar tidak memerlukan snapshot RAM besar. Boot dingin dapat lebih lambat.
+- Tidak ada polling kontinu, multi-instance, Electron, iklan, atau database online.
+- ADB menggunakan port emulator 5580 dan serial emulator-5580, dengan verifikasi nama AVD serta jendela engine lokal. ADB server resmi dapat tetap hidup dan dibagi dengan alat pengembangan lain.
+- Pengaturan CPU/RAM berlaku saat Android dihentikan dan diluncurkan kembali.
+- APK ARM-only, Play Integrity, layanan OEM, fitur audio/kamera, dan APK split belum dijamin kompatibel.
 
-## Build
+## Struktur lokal
 
-Pasang Go 1.22 atau lebih baru. Jalankan source/build.cmd di Windows. CI menguji source, menjalankan go vet, membangun Windows x64 tanpa CGO, membuat SHA256 dan paket ZIP. Build tidak mengunduh atau memasang engine.
+Engine/SDK: emulator, platform-tools, system image; Engine/JDK: Java khusus setup. Data/avd: perangkat dan userdata; Data/android-home: konfigurasi Android. Setup-Android.ps1 memakai URL resmi dan checksum arsip command-line tools dan JDK. SDK Manager mengelola pemasangan SDK serta lisensi. JDK tidak dijalankan saat emulator beroperasi. Data dan engine tidak masuk Git.
 
-## Batasan
+Untuk pindah PC: hentikan Android, salin folder aplikasi/Engine/Data/config.json, pastikan WHPX tersedia pada PC tujuan. Launcher memperbaiki path AVD sebelum boot; pemindahan penuh masih perlu diuji. Jangan salin userdata saat emulator aktif. Backup/restore otomatis belum tersedia pada versi ini.
 
-- Engine, driver dan data Android tetap di lokasi instalasi resmi. Portabilitas engine penuh belum terverifikasi.
-- Tidak ada klaim HyperOS, chipset Snapdragon atau Android versi tertentu di luar dukungan engine yang dipakai.
-- Tidak ada pengaturan FPS otomatis, live logcat, perekaman layar, quick boot/snapshot otomatis, atau idle scaling dalam preview ini.
-- Backup dan log bisa berisi data pribadi: simpan lokal dan periksa sebelum dibagikan.
-- ADB server atau driver resmi dapat tetap aktif setelah instance berhenti. Launcher tidak melakukan force-kill terhadap proses bersama.
-- Pengujian Windows dengan LDPlayer sesungguhnya wajib dilakukan sebelum menyebut versi stabil.
+## Build dan pengembangan
 
-## Sumber engine
+Go 1.22+, source/build.cmd atau CI Windows. ZIP berisi launcher, script setup, source, dokumentasi dan checksum. Engine tidak dibundel. 
+- https://developer.android.com/studio
+- https://developer.android.com/tools/sdkmanager
+- https://developer.android.com/studio/run/emulator-commandline
+- https://developer.android.com/studio/run/emulator-acceleration
+- https://learn.microsoft.com/en-us/java/openjdk/download
 
-- https://www.ldplayer.net/support/introduction-to-ldplayer-command-line-interface.html
-- https://www.ldplayer.net/other/terms-of-use.html
+Versi 0.1.0 berbasis LDPlayer tidak digunakan lagi; kode lama tetap ada dalam riwayat Git.

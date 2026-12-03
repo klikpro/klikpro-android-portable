@@ -126,17 +126,10 @@ func save() {
 	}
 }
 func refreshLabels() {
-	if cfg.Console == "" {
-		txt(engineLabel, "Engine: belum ditemukan - pilih ldconsole.exe")
-	} else {
-		txt(engineLabel, "Engine: "+cfg.Console)
-	}
-	p := profiles[cfg.Profile]
-	txt(profileLabel, fmt.Sprintf("%s   |   %s core   |   RAM %s MB   |   %s", p.name, p.cpu, p.mem, strings.ReplaceAll(p.res, ",", " / ")))
-	send.Call(autoCheck, 0xF1, 0, 0)
-	if cfg.AutoFullscreen {
-		send.Call(autoCheck, 0xF1, 1, 0)
-	}
+	if installed(){txt(engineLabel,"Engine: Android 14 x86-64 siap (SDK lokal)")}else{txt(engineLabel,"Engine: belum siap - klik Setup Android")}
+	p:=profiles[cfg.Profile]
+	txt(profileLabel,fmt.Sprintf("%s   |   %s core   |   RAM %s MB   |   %s",p.name,p.cpu,p.mem,strings.ReplaceAll(p.res,","," / ")))
+	send.Call(autoCheck,0xF1,0,0);if cfg.AutoFullscreen{send.Call(autoCheck,0xF1,1,0)}
 }
 func openURL(s string) {
 	sh.NewProc("ShellExecuteW").Call(hwnd, uintptr(unsafe.Pointer(w("open"))), uintptr(unsafe.Pointer(w(s))), 0, 0, 1)
@@ -168,54 +161,44 @@ func selectedAPK(path string) {
 			return nil
 		}
 		report("Package: " + pkg)
-		out, e = checkedCLI(c, 20*time.Second, "runapp", "--index", idx, "--packagename", pkg)
+		out, e = adb(c, 20*time.Second, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
 		if out != "" {
 			report(out)
 		}
-		if e != nil {
-			return fmt.Errorf("APK terinstal, tetapi buka aplikasi gagal: %w", e)
-		}
+		if e != nil { return fmt.Errorf("APK terinstal, tetapi buka aplikasi gagal: %w",e) }
+		if !strings.Contains(out,"Events injected: 1") { report("APK terinstal; aplikasi belum terbukti dibuka. Buka dari Android."); return nil }
 		report("Perintah buka aplikasi dikirim; periksa tampilan Android.")
 		return nil
 	})
 }
+var fullscreenWindow uintptr
+var previousStyle uintptr
+var previousRect rect
 func fullscreen(x instance) error {
-	h := uintptr(x.hwnd)
-	if h == 0 {
-		return fmt.Errorf("Jendela emulator belum tersedia")
+	h:=uintptr(x.hwnd); if h==0||findWindow().hwnd!=x.hwnd {return fmt.Errorf("Jendela emulator lokal belum terverifikasi")}
+	if fullscreenWindow==h {
+		u.NewProc("SetWindowLongPtrW").Call(h,^uintptr(15),previousStyle)
+		u.NewProc("SetWindowPos").Call(h,0,uintptr(previousRect.L),uintptr(previousRect.T),uintptr(previousRect.R-previousRect.L),uintptr(previousRect.B-previousRect.T),0x64)
+		fullscreenWindow=0;return nil
 	}
-	r, _, _ := u.NewProc("IsWindow").Call(h)
-	if r == 0 {
-		return fmt.Errorf("Jendela emulator tidak valid")
+	var r rect
+	if ok,_,_:=u.NewProc("GetWindowRect").Call(h,uintptr(unsafe.Pointer(&r)));ok==0{return fmt.Errorf("Gagal membaca jendela")}
+	m,_,_:=u.NewProc("MonitorFromWindow").Call(h,2)
+	mi:=monitorInfo{Size:uint32(unsafe.Sizeof(monitorInfo{}))}
+	if ok,_,_:=u.NewProc("GetMonitorInfoW").Call(m,uintptr(unsafe.Pointer(&mi)));ok==0{return fmt.Errorf("Monitor tidak ditemukan")}
+	style,_,_:=u.NewProc("GetWindowLongPtrW").Call(h,^uintptr(15))
+	if style==0{return fmt.Errorf("Style jendela tidak terbaca")}
+	show.Call(h,9)
+	u.NewProc("SetWindowLongPtrW").Call(h,^uintptr(15),style &^ uintptr(0x00C40000))
+	b:=mi.Monitor
+	ok,_,_:=u.NewProc("SetWindowPos").Call(h,0,uintptr(b.L),uintptr(b.T),uintptr(b.R-b.L),uintptr(b.B-b.T),0x64)
+	if ok==0 || !fillsMonitor(h) {
+		u.NewProc("SetWindowLongPtrW").Call(h,^uintptr(15),style)
+		u.NewProc("SetWindowPos").Call(h,0,uintptr(r.L),uintptr(r.T),uintptr(r.R-r.L),uintptr(r.B-r.T),0x64)
+		return fmt.Errorf("Fullscreen borderless belum terkonfirmasi; gunakan maximize pada emulator")
 	}
-	var pid uint32
-	u.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
-	if x.pid == 0 || pid != x.pid {
-		return fmt.Errorf("Pemilik jendela belum terverifikasi; tekan F11 langsung di LDPlayer")
-	}
-	if fillsMonitor(h) {
-		show.Call(h, 5)
-		return nil
-	}
-	if r, _, _ := u.NewProc("IsIconic").Call(h); r != 0 {
-		show.Call(h, 9)
-	}
-	setforeground.Call(h)
-	time.Sleep(200 * time.Millisecond)
-	r, _, _ = foreground.Call()
-	if r != h {
-		return fmt.Errorf("Windows tidak memberi fokus ke LDPlayer. Klik jendela Android lalu tekan F11")
-	}
-	key := u.NewProc("keybd_event")
-	key.Call(0x7A, 0, 0, 0)
-	key.Call(0x7A, 0, 2, 0)
-	time.Sleep(700 * time.Millisecond)
-	if !fillsMonitor(h) {
-		return fmt.Errorf("Fullscreen otomatis belum terverifikasi. Tekan F11 langsung di Android bila belum fullscreen")
-	}
-	return nil
+	fullscreenWindow=h;previousStyle=style;previousRect=r;setforeground.Call(h);return nil
 }
-
 type rect struct{ L, T, R, B int32 }
 type monitorInfo struct {
 	Size          uint32
@@ -244,98 +227,40 @@ func fillsMonitor(h uintptr) bool {
 	return abs(r.L-mi.Monitor.L) <= 8 && abs(r.T-mi.Monitor.T) <= 8 && abs(r.R-mi.Monitor.R) <= 8 && abs(r.B-mi.Monitor.B) <= 8
 }
 func start() {
-	work("Jalankan Android", func(c config) error {
-		xs, e := list(c)
-		if e != nil {
-			return e
+	work("Jalankan Android",func(c config) error {
+		if running() {
+			return fmt.Errorf("Android/port sudah aktif; gunakan Cek status, bukan instance kedua.")
 		}
-		x, e := target(xs)
-		if e != nil {
-			return e
-		}
-		if otherActive(xs) {
-			return fmt.Errorf("Instance LDPlayer lain aktif. Tutup sendiri sebelum memakai mode single Android; tidak ada instance lain yang diubah.")
-		}
-		if !active(x) {
-			p := profiles[c.Profile]
-			out, e := checkedCLI(c, 25*time.Second, p.args()...)
-			if out != "" {
-				report(out)
-			}
-			if e != nil {
-				return e
-			}
-			report("Profil " + p.name + " dikirim. Atur FPS 30 dan Low Resources di Settings LDPlayer.")
-			ui(func() { owned = true })
-			out, e = checkedCLI(c, 30*time.Second, "launch", "--index", idx)
-			if out != "" {
-				report(out)
-			}
-			if e != nil {
-				return e
-			}
-		} else {
-			report("Instance 0 sudah aktif; konfigurasi tidak diubah saat berjalan.")
-		}
-		x, e = waitState(c, true, 120*time.Second)
-		if e != nil {
-			return e
-		}
-		report("Android berjalan (instance 0). ADB bisa memerlukan waktu boot tambahan.")
-		if c.AutoFullscreen {
-			if e = fullscreen(x); e != nil {
-				report(e.Error())
-			} else {
-				report("Jendela memenuhi monitor. Alt+Tab untuk kembali ke launcher.")
-			}
-		}
+		if e:=launch(c);e!=nil{return e}
+		ui(func(){owned=true})
+		report("Boot Android 14; virtualisasi WHPX dan GPU host diwajibkan.")
+		x,e:=waitReady(c,180*time.Second);if e!=nil{return e}
+		report("Android dan ADB siap.")
+		if c.AutoFullscreen {if e=fullscreen(x);e!=nil{report(e.Error())}else{report("Fullscreen aktif. Alt+Tab kembali ke launcher; klik Fullscreen lagi untuk restore.")}}
 		return nil
 	})
 }
 func stopEngine(c config) error {
-	x, e := current(c)
-	if e != nil {
-		return e
-	}
-	if !active(x) {
-		ui(func() { owned = false })
-		report("Instance 0 sudah berhenti.")
-		return nil
-	}
-	s, e := checkedCLI(c, 30*time.Second, "quit", "--index", idx)
-	if s != "" {
-		report(s)
-	}
-	if e != nil {
-		return e
-	}
-	_, e = waitState(c, false, 45*time.Second)
-	if e != nil {
-		return e
-	}
-	ui(func() { owned = false })
-	report("Instance 0 berhenti; instance lain tidak disentuh.")
-	return nil
+	x:=findWindow()
+	if !running(){ui(func(){owned=false});return nil}
+	if x.hwnd==0{return fmt.Errorf("Jendela Klikpro tidak terverifikasi; tutup emulator manual. Tidak menghentikan proses lain.")}
+	if e:=verifyAVD();e==nil {
+		if _,e=runText(adbPath(),15*time.Second,"-s",serial,"emu","kill");e!=nil {report(e.Error());post.Call(uintptr(x.hwnd),wmClose,0,0)}
+	} else {post.Call(uintptr(x.hwnd),wmClose,0,0)}
+	end:=time.Now().Add(45*time.Second)
+	for time.Now().Before(end){if !running(){fullscreenWindow=0;ui(func(){owned=false});report("Android berhenti.");return nil};time.Sleep(time.Second)}
+	return fmt.Errorf("Android belum berhenti; tutup jendela emulator. Tidak melakukan force-kill.")
 }
 func statusCheck() {
-	work("Cek engine & resource", func(c config) error {
-		x, e := current(c)
-		if e != nil {
-			return e
-		}
-		report(fmt.Sprintf("Instance 0: %s | running=%v | PID=%d | VM PID=%d", x.title, x.running, x.pid, x.vmPID))
-		if x.running {
-			if s, e := resource(x); e == nil {
-				report(s)
-			} else {
-				report(e.Error())
-			}
-			if s, e := adb(c, 15*time.Second, "shell", "getprop", "ro.build.version.release"); e == nil {
-				report("Android: " + s)
-			} else {
-				report(e.Error())
-			}
-		}
+	work("Cek engine & resource",func(c config) error {
+		if !installed(){return fmt.Errorf("Engine belum lengkap. Jalankan Setup Android.")}
+		report("Android 14 Google APIs x86-64; folder SDK lokal.")
+		if e:=checkAccel();e!=nil{report(e.Error())}else{report("WHPX tersedia.")}
+		x:=findWindow()
+		if x.hwnd!=0 {
+			if s,e:=resource(x);e==nil{report(s)}else{report(e.Error())}
+			if s,e:=adb(c,15*time.Second,"shell","getprop","ro.build.version.release");e==nil{report("Android: "+s)}else{report(e.Error())}
+		}else{report("Android tidak berjalan atau jendela belum terverifikasi.")}
 		return nil
 	})
 }
@@ -345,7 +270,7 @@ func screenshot() {
 		if e != nil {
 			return e
 		}
-		b, s, e := runRaw(p, 30*time.Second, "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p")
+		b, s, e := runRaw(p, 30*time.Second, "-s", serial, "exec-out", "screencap", "-p")
 		if e != nil {
 			return fmt.Errorf("%w: %s", e, s)
 		}
@@ -384,62 +309,8 @@ func logs() {
 		return nil
 	})
 }
-func backup() {
-	work("Backup Android", func(c config) error {
-		x, e := current(c)
-		if e != nil {
-			return e
-		}
-		if active(x) {
-			return fmt.Errorf("Hentikan Android sebelum backup untuk konsistensi data")
-		}
-		f, e := dataFile("Backup", ".ldbk")
-		if e != nil {
-			return e
-		}
-		s, e := checkedCLI(c, 20*time.Minute, "backup", "--index", idx, "--file", f)
-		if s != "" {
-			report(s)
-		}
-		if e != nil {
-			return e
-		}
-		fi, e := os.Stat(f)
-		if e != nil || fi.Size() == 0 {
-			return fmt.Errorf("File backup belum terkonfirmasi")
-		}
-		report(fmt.Sprintf("Backup: %s (%d byte). Gunakan versi engine yang sesuai saat restore.", f, fi.Size()))
-		return nil
-	})
-}
-func restore() {
-	f := fileDialog("Backup LDPlayer (*.ldbk)\x00*.ldbk\x00\x00")
-	if f == "" || !confirm("Restore akan mengganti data Android instance 0. Pastikan backup data saat ini tersedia. Lanjutkan?") {
-		return
-	}
-	work("Restore Android", func(c config) error {
-		x, e := current(c)
-		if e != nil {
-			return e
-		}
-		if active(x) {
-			return fmt.Errorf("Hentikan Android sebelum restore")
-		}
-		if !strings.EqualFold(filepath.Ext(f), ".ldbk") {
-			return fmt.Errorf("File harus .ldbk")
-		}
-		s, e := checkedCLI(c, 20*time.Minute, "restore", "--index", idx, "--file", f)
-		if s != "" {
-			report(s)
-		}
-		if e != nil {
-			return e
-		}
-		report("Perintah restore selesai; verifikasi data dengan menjalankan Android.")
-		return nil
-	})
-}
-
+func openData() { p:=local("Data"); if e:=os.MkdirAll(p,0700);e!=nil{log(e.Error());return};openURL(p) }
+func openLogs() { p:=local("Logs"); if e:=os.MkdirAll(p,0700);e!=nil{log(e.Error());return};openURL(p) }
 type ft struct{ lo, hi uint32 }
 
 func (f ft) ticks() uint64 { return uint64(f.hi)<<32 | uint64(f.lo) }
@@ -463,7 +334,7 @@ func sample(pid uint32) (uint64, uintptr, bool) {
 }
 func resource(x instance) (string, error) {
 	pids := []uint32{x.pid}
-	if x.vmPID != x.pid {
+	if x.vmPID != 0 && x.vmPID != x.pid {
 		pids = append(pids, x.vmPID)
 	}
 	first := map[uint32]uint64{}
@@ -568,23 +439,11 @@ func click(id int) {
 	}
 	switch id {
 	case idEngine:
-		p := fileDialog("LDPlayer console (ldconsole.exe;dnconsole.exe)\x00ldconsole.exe;dnconsole.exe\x00\x00")
-		if p != "" {
-			if !isConsole(p) {
-				dlgMsg("Pilih ldconsole.exe atau dnconsole.exe resmi.", 0x30)
-				return
-			}
-			if owned {
-				dlgMsg("Hentikan Android yang sedang dikelola sebelum mengganti engine.", 0x30)
-				return
-			}
-			cfg.Console = p
-			save()
-			refreshLabels()
-			statusCheck()
+		if confirm("Setup akan mengunduh Android SDK, emulator dan image Android resmi (beberapa GB). Lisensi ditampilkan dalam jendela setup. Lanjutkan?") {
+			work("Setup Android (ikuti jendela console)",func(c config)error{e:=setupAndroid(c);ui(refreshLabels);return e})
 		}
 	case idSite:
-		openURL("https://www.ldplayer.net/")
+		openURL("https://developer.android.com/studio/run/emulator-acceleration")
 	case idProfile:
 		cfg.Profile = (cfg.Profile + 1) % len(profiles)
 		save()
@@ -593,7 +452,7 @@ func click(id int) {
 	case idStart:
 		start()
 	case idStop:
-		if confirm("Hentikan instance LDPlayer 0? Data aplikasi tetap tersimpan.") {
+		if confirm("Hentikan Android Klikpro? Data aplikasi tetap tersimpan.") {
 			work("Hentikan Android", stopEngine)
 		}
 	case idFullscreen:
@@ -613,9 +472,9 @@ func click(id int) {
 	case idLog:
 		logs()
 	case idBackup:
-		backup()
+		openData()
 	case idRestore:
-		restore()
+		openLogs()
 	case idFolder:
 		openFolder()
 	case idAuto:
@@ -623,7 +482,7 @@ func click(id int) {
 		save()
 		refreshLabels()
 	case idHelp:
-		dlgMsg("1. Instal LDPlayer resmi (14 atau 9), pilih ldconsole.exe.\r\n2. Aktifkan ADB lokal di Settings, Low Resources, dan set 30 FPS.\r\n3. Pilih Eco, lalu Jalankan Android. F11 untuk fullscreen; Alt+Tab kembali.\r\n4. Tarik satu APK ke launcher atau klik Instal APK.\r\n5. Cek resource, screenshot, ekspor Logcat bila diperlukan.\r\n6. Hentikan sebelum backup/restore.\r\n\r\nLauncher mengelola instance 0 saja. Engine dan data LDPlayer tetap di lokasi resminya kecuali dipasang sendiri pada folder Engine. Driver Windows tidak dibundel.", 0x40)
+		dlgMsg("1. Klik Setup Android dan terima lisensi di console.\r\n2. Aktifkan Windows Hypervisor Platform dan virtualisasi BIOS, lalu restart jika diperlukan.\r\n3. Pilih Eco dan Jalankan Android. Alt+Tab untuk kembali. Klik Fullscreen untuk toggle.\r\n4. Tarik satu APK ke launcher atau klik Instal APK.\r\n5. Cek status, screenshot, dan ekspor Logcat.\r\n6. Hentikan Android sebelum memindahkan folder Data.\r\n\r\nTidak membutuhkan Android Studio atau LDPlayer. Google APIs image tanpa Play Store. FPS 30 adalah target konfigurasi; ukur di Windows.",0x40)
 	}
 }
 
@@ -660,36 +519,32 @@ func layout() {
 	child("STATIC", "KLIKPRO ANDROID PORTABLE  |  v"+version, 0, 20, 16, 740, 30, 0)
 	child("STATIC", "Single Android  •  APK Testing  •  Low resource", 0, 20, 48, 740, 24, 0)
 	engineLabel = child("STATIC", "", 0, 20, 84, 740, 42, 0)
-	button("Pilih engine", 20, 126, 174, idEngine)
-	button("Unduh LDPlayer resmi", 204, 126, 174, idSite)
+	button("Setup Android", 20, 126, 174, idEngine)
+	button("Panduan WHPX", 204, 126, 174, idSite)
 	button("Cek status / resource", 388, 126, 174, idStatus)
 	button("Panduan", 572, 126, 174, idHelp)
 	profileLabel = child("STATIC", "", 0, 20, 178, 740, 24, 0)
 	button("Ganti profil Eco / Balanced", 20, 208, 254, idProfile)
 	autoCheck = child("BUTTON", "Fullscreen otomatis", 0x10003, 290, 208, 220, 34, idAuto)
 	buttons = append(buttons, autoCheck)
-	child("STATIC", "Set FPS 30 dan Low Resources di LDPlayer Settings.", 0, 20, 250, 740, 24, 0)
+	child("STATIC", "Eco: 2 core, 2 GB RAM, 720p; WHPX + GPU host.", 0, 20, 250, 740, 24, 0)
 	button("Jalankan Android", 20, 284, 174, idStart)
 	button("Hentikan Android", 204, 284, 174, idStop)
 	button("Fullscreen", 388, 284, 174, idFullscreen)
 	button("Instal / update APK", 572, 284, 174, idAPK)
 	button("Screenshot", 20, 328, 174, idShot)
 	button("Ekspor Logcat", 204, 328, 174, idLog)
-	button("Backup Android", 388, 328, 174, idBackup)
-	button("Restore Android", 572, 328, 174, idRestore)
+	button("Buka data", 388, 328, 174, idBackup)
+	button("Buka log", 572, 328, 174, idRestore)
 	status = child("STATIC", "Siap", 0, 20, 380, 560, 26, 0)
 	button("Buka folder", 572, 370, 174, idFolder)
 	logbox = child("EDIT", "", 0x800000|0x200000|0x4|0x800|0x40, 20, 412, 726, 150, 0)
-	child("STATIC", "Tarik satu file APK ke launcher  |  F11: fullscreen  |  Alt+Tab: kembali", 0, 20, 572, 740, 25, 0)
+	child("STATIC", "Tarik satu file APK ke launcher  |  Fullscreen: toggle  |  Alt+Tab: kembali", 0, 20, 572, 740, 25, 0)
 	sh.NewProc("DragAcceptFiles").Call(hwnd, 1)
 	sh.NewProc("DragAcceptFiles").Call(logbox, 0)
 	refreshLabels()
 	log("Launcher siap. Tidak ada proses pemantau yang berjalan terus-menerus.")
-	if cfg.Console == "" {
-		log("LDPlayer belum ditemukan. Gunakan tombol Unduh atau Pilih engine.")
-	} else {
-		log("Engine ditemukan. Klik Cek status atau Jalankan Android.")
-	}
+	if !installed(){log("Engine belum tersedia. Klik Setup Android.")}else{log("Engine lokal ditemukan. Klik Cek status atau Jalankan Android.")}
 }
 func wnd(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	switch m {
@@ -722,6 +577,9 @@ func main() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	u.NewProc("SetProcessDPIAware").Call()
+	mutex,_,err:=k.NewProc("CreateMutexW").Call(0,0,uintptr(unsafe.Pointer(w("Local\\KlikproAndroidPortable"))))
+	if mutex==0 || err==syscall.Errno(183){dlgMsg("Launcher Klikpro sudah aktif atau mutex gagal.",0x30);if mutex!=0{k.NewProc("CloseHandle").Call(mutex)};return}
+	defer k.NewProc("CloseHandle").Call(mutex)
 	cfg = loadConfig()
 	hinst, _, _ := k.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := u.NewProc("LoadCursorW").Call(0, 32512)

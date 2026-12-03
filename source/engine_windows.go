@@ -8,213 +8,194 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+	"sync"
+	"unsafe"
 )
 
 type config struct {
-	Console        string `json:"console"`
-	Profile        int    `json:"profile"`
-	AutoFullscreen bool   `json:"auto_fullscreen"`
+	Profile int `json:"profile"`
+	AutoFullscreen bool `json:"auto_fullscreen"`
 }
-
 func baseDir() string {
-	p, e := os.Executable()
-	if e != nil {
-		return "."
-	}
-	return filepath.Dir(p)
+	p,e:=os.Executable(); if e!=nil { return "." }; return filepath.Dir(p)
+}
+func local(parts ...string) string { return filepath.Join(append([]string{baseDir()},parts...)...) }
+func sdk() string { return local("Engine","SDK") }
+func emuPath() string { return filepath.Join(sdk(),"emulator","emulator.exe") }
+func adbPath() string { return filepath.Join(sdk(),"platform-tools","adb.exe") }
+func avdHome() string { return local("Data","avd") }
+func avdDir() string { return filepath.Join(avdHome(),avdName+".avd") }
+func imageDir() string { return filepath.Join(sdk(),"system-images","android-34","google_apis","x86_64") }
+func exists(p string) bool { s,e:=os.Stat(p);return e==nil && !s.IsDir() }
+func installed() bool {
+	return exists(emuPath()) && exists(adbPath()) && exists(filepath.Join(imageDir(),"system.img")) &&
+		exists(filepath.Join(avdDir(),"config.ini")) && exists(filepath.Join(avdHome(),avdName+".ini"))
 }
 func loadConfig() config {
-	c := config{AutoFullscreen: true}
-	b, e := os.ReadFile(filepath.Join(baseDir(), "config.json"))
-	if e == nil {
-		_ = json.Unmarshal(b, &c)
-	}
-	if c.Profile < 0 || c.Profile >= len(profiles) {
-		c.Profile = 0
-	}
-	if c.Console != "" && !filepath.IsAbs(c.Console) {
-		c.Console = filepath.Join(baseDir(), c.Console)
-	}
-	if !isConsole(c.Console) {
-		c.Console = findConsole()
-	}
-	return c
+	c:=config{AutoFullscreen:true}; if b,e:=os.ReadFile(local("config.json"));e==nil {_=json.Unmarshal(b,&c)}
+	if c.Profile<0 || c.Profile>=len(profiles) {c.Profile=0}; return c
 }
 func saveConfig(c config) error {
-	if c.Console != "" {
-		if rel, e := filepath.Rel(baseDir(), c.Console); e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			c.Console = rel
-		}
-	}
-	b, e := json.MarshalIndent(c, "", "  ")
-	if e != nil {
-		return e
-	}
-	p := filepath.Join(baseDir(), "config.json")
-	if e = os.WriteFile(p+".tmp", b, 0600); e != nil {
-		return e
-	}
-	return os.Rename(p+".tmp", p)
+	b,e:=json.MarshalIndent(c,"","  ");if e!=nil{return e}; p:=local("config.json")
+	if e=os.WriteFile(p+".tmp",b,0600);e!=nil{return e}; return os.Rename(p+".tmp",p)
 }
-func exists(p string) bool { s, e := os.Stat(p); return e == nil && !s.IsDir() }
-func isConsole(p string) bool {
-	n := strings.ToLower(filepath.Base(p))
-	return (n == "ldconsole.exe" || n == "dnconsole.exe") && exists(p)
+func sdkEnv() []string {
+	m:=map[string]string{
+		"ANDROID_HOME":sdk(),"ANDROID_SDK_ROOT":sdk(),"ANDROID_AVD_HOME":avdHome(),
+		"ANDROID_USER_HOME":local("Data","android-home"),"ANDROID_EMULATOR_HOME":local("Data","android-home"),
+		"ANDROID_SDK_HOME":local("Data"),"ANDROID_ADB_SERVER_PORT":"5037",
+	}
+	var out []string
+	for _,v:=range os.Environ() {
+		key,_,ok:=strings.Cut(v,"=")
+		if _,override:=m[strings.ToUpper(key)];ok&&override {continue}
+		if strings.EqualFold(key,"ADB_SERVER_SOCKET") || strings.EqualFold(key,"ADB_SERVER_PORT") {continue}
+		out=append(out,v)
+	}
+	for key,value:=range m {out=append(out,key+"="+value)};return out
 }
-func findConsole() string {
-	roots := []string{filepath.Join(baseDir(), "Engine", "LDPlayer"), filepath.Join(baseDir(), "Engine"), baseDir()}
-	for _, drive := range []string{os.Getenv("SystemDrive") + `\`, `C:\`, `D:\`, `E:\`, `F:\`} {
-		for _, f := range []string{`LDPlayer\LDPlayer14`, `LDPlayer\LDPlayer9`, `LDPlayer14`, `LDPlayer9`, `leidian\LDPlayer14`, `leidian\LDPlayer9`, `Program Files\LDPlayer\LDPlayer14`, `Program Files\LDPlayer\LDPlayer9`} {
-			roots = append(roots, filepath.Join(drive, f))
-		}
-	}
-	for _, r := range roots {
-		for _, n := range []string{"ldconsole.exe", "dnconsole.exe"} {
-			p := filepath.Join(r, n)
-			if isConsole(p) {
-				return p
-			}
-		}
-	}
-	return ""
+func runRaw(exe string, timeout time.Duration, args ...string) ([]byte,string,error) {
+	ctx,cancel:=context.WithTimeout(context.Background(),timeout);defer cancel()
+	cmd:=exec.CommandContext(ctx,exe,args...);cmd.Dir=filepath.Dir(exe);cmd.Env=sdkEnv();cmd.WaitDelay=2*time.Second
+	cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
+	var o,e bytes.Buffer;cmd.Stdout=&o;cmd.Stderr=&e;err:=cmd.Run()
+	if ctx.Err()!=nil {err=fmt.Errorf("batas waktu %s terlampaui",timeout)}
+	return o.Bytes(),strings.TrimSpace(e.String()),err
 }
-func runRaw(exe string, timeout time.Duration, args ...string) ([]byte, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Dir = filepath.Dir(exe)
-	cmd.WaitDelay = 2 * time.Second
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	var o, e bytes.Buffer
-	cmd.Stdout = &o
-	cmd.Stderr = &e
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		err = fmt.Errorf("batas waktu %s terlampaui", timeout)
-	}
-	return o.Bytes(), strings.TrimSpace(e.String()), err
+func runText(exe string, timeout time.Duration, args ...string)(string,error){
+	o,s,e:=runRaw(exe,timeout,args...);out:=strings.TrimSpace(string(o))
+	if s!=""{if out!=""{out+="\n"};out+=s}
+	if e!=nil{return out,fmt.Errorf("%s: %w (%s)",filepath.Base(exe),e,out)};return out,nil
 }
-func runText(exe string, timeout time.Duration, args ...string) (string, error) {
-	o, s, e := runRaw(exe, timeout, args...)
-	out := strings.TrimSpace(string(o))
-	if s != "" {
-		if out != "" {
-			out += "\n"
-		}
-		out += s
-	}
-	if e != nil {
-		return out, fmt.Errorf("%s: %w (%s)", filepath.Base(exe), e, out)
-	}
-	return out, nil
+func requireInstalled() error {
+	if !installed(){return errors.New("Engine belum siap. Klik Setup Android untuk mengunduh komponen resmi Google.")};return nil
 }
-func cli(c config, timeout time.Duration, args ...string) (string, error) {
-	if !isConsole(c.Console) {
-		return "", errors.New("Engine LDPlayer belum dipilih. Instal dari situs resmi atau pilih ldconsole.exe.")
-	}
-	return runText(c.Console, timeout, args...)
+func portUsed(p string) bool {
+	c,e:=net.DialTimeout("tcp","127.0.0.1:"+p,350*time.Millisecond)
+	if e==nil {c.Close();return true};return false
 }
-func list(c config) ([]instance, error) {
-	s, e := cli(c, 15*time.Second, "list2")
-	if e != nil {
-		return nil, e
-	}
-	xs := parseList(s)
-	if len(xs) == 0 {
-		return nil, fmt.Errorf("Tidak ada instance valid dari list2. Output: %s", s)
-	}
-	return xs, nil
+func running() bool { return portUsed("5580") || portUsed("5581") || findWindow().hwnd!=0 }
+func verifyAVD() error {
+	if e:=requireInstalled();e!=nil{return e}
+	out,e:=runText(adbPath(),5*time.Second,"-s",serial,"emu","avd","name")
+	if e!=nil||!ownAVD(out){return fmt.Errorf("Perangkat Klikpro belum terverifikasi di %s. Output: %s",serial,out)}
+	return nil
 }
-func current(c config) (instance, error) {
-	xs, e := list(c)
-	if e != nil {
-		return instance{}, e
-	}
-	return target(xs)
+func ready(c config)(instance,error) {
+	if e:=verifyAVD();e!=nil{return instance{},e}
+	x:=findWindow(); if x.hwnd==0{return x,errors.New("Jendela engine lokal belum terverifikasi. Tidak mengendalikan perangkat lain.")}
+	s,e:=runText(adbPath(),5*time.Second,"-s",serial,"shell","getprop","sys.boot_completed")
+	if e!=nil||strings.TrimSpace(s)!="1" {return x,errors.New("Android masih boot atau ADB belum siap.")}
+	return x,nil
 }
-func waitState(c config, on bool, timeout time.Duration) (instance, error) {
-	end := time.Now().Add(timeout)
-	for time.Now().Before(end) {
-		x, e := current(c)
-		if e == nil {
-			if on && x.running && x.hwnd != 0 {
-				return x, nil
-			}
-			if !on && !active(x) {
-				return x, nil
-			}
-		}
-		time.Sleep(1500 * time.Millisecond)
-	}
-	return instance{}, errors.New("Status emulator belum terkonfirmasi; periksa jendela LDPlayer dan gunakan Cek status.")
+func adbReady(c config)(string,error){if _,e:=ready(c);e!=nil{return "",e};return adbPath(),nil}
+func adb(c config,timeout time.Duration,args ...string)(string,error){
+	p,e:=adbReady(c);if e!=nil{return "",e};return runText(p,timeout,append([]string{"-s",serial},args...)...)
 }
-func ready(c config) (instance, error) {
-	x, e := current(c)
-	if e != nil {
-		return x, e
+func setIni(path string, values map[string]string) error {
+	b,e:=os.ReadFile(path);if e!=nil{return e}
+	var lines []string;seen:=map[string]bool{}
+	for _,l:=range strings.Split(strings.ReplaceAll(string(b),"\r\n","\n"),"\n"){
+		key,_,ok:=strings.Cut(l,"=")
+		if val,has:=values[strings.TrimSpace(key)];ok&&has{if !seen[strings.TrimSpace(key)] {lines=append(lines,strings.TrimSpace(key)+"="+val);seen[strings.TrimSpace(key)]=true};continue}
+		if l!=""{lines=append(lines,l)}
 	}
-	if !x.running {
-		return x, errors.New("Android belum berjalan. Klik Jalankan Android terlebih dahulu.")
-	}
-	return x, nil
+	for key,val:=range values{if !seen[key]{lines=append(lines,key+"="+val)}}
+	if e=os.WriteFile(path+".tmp",[]byte(strings.Join(lines,"\n")+"\n"),0600);e!=nil{return e}
+	return os.Rename(path+".tmp",path)
 }
-func adbPath(c config) string {
-	for _, p := range []string{filepath.Join(filepath.Dir(c.Console), "adb.exe"), filepath.Join(filepath.Dir(c.Console), "platform-tools", "adb.exe")} {
-		if exists(p) {
-			return p
-		}
-	}
-	return ""
+func configureAVD(p profile) error {
+	r:=strings.Split(p.res,",")
+	if len(r)!=3{return errors.New("Profil resolusi tidak valid")}
+	if e:=setIni(filepath.Join(avdHome(),avdName+".ini"),map[string]string{"path":avdDir(),"path.rel":"avd/"+avdName+".avd"});e!=nil{return e}
+	return setIni(filepath.Join(avdDir(),"config.ini"),map[string]string{
+		"image.sysdir.1":"system-images/android-34/google_apis/x86_64/",
+		"hw.cpu.ncore":p.cpu,"hw.ramSize":p.mem,"hw.lcd.width":r[0],"hw.lcd.height":r[1],"hw.lcd.density":r[2],
+		"hw.initialOrientation":"landscape","showDeviceFrame":"no","skin.dynamic":"yes","skin.name":r[0]+"x"+r[1],"skin.path":"_no_skin",
+		"hw.keyboard":"yes","hw.gpu.enabled":"yes","hw.gpu.mode":"host","hw.camera.front":"none","hw.camera.back":"none",
+		"hw.audioInput":"no","hw.audioOutput":"no","fastboot.forceColdBoot":"yes","fastboot.forceFastBoot":"no",
+		"hw.lcd.vsync":"30","disk.dataPartition.size":"8G",
+	})
 }
-func adbReady(c config) (string, error) {
-	if _, e := ready(c); e != nil {
-		return "", e
+func checkAccel() error {
+	if e:=requireInstalled();e!=nil{return e}
+	out,e:=runText(emuPath(),20*time.Second,"-accel-check")
+	if e!=nil{return e}
+	n:=strings.ToLower(out)
+	if !strings.Contains(n,"whpx") || !strings.Contains(n,"usable") || strings.Contains(n,"not usable") {
+		return fmt.Errorf("WHPX belum siap. Aktifkan Windows Hypervisor Platform di Windows Features, VT-x/SVM di BIOS, restart. Output: %s",out)
 	}
-	p := adbPath(c)
-	if p == "" {
-		return "", errors.New("adb.exe bawaan LDPlayer tidak ditemukan. Periksa instalasi resmi.")
-	}
-	check := func() (string, error) {
-		return runText(p, 10*time.Second, "-s", "127.0.0.1:5555", "shell", "getprop", "sys.boot_completed")
-	}
-	s, e := check()
-	if e != nil || strings.TrimSpace(s) != "1" {
-		_, _ = runText(p, 10*time.Second, "connect", "127.0.0.1:5555")
-		s, e = check()
-	}
-	if e != nil || strings.TrimSpace(s) != "1" {
-		return "", fmt.Errorf("ADB belum siap. Pastikan ADB lokal aktif di Settings LDPlayer dan Android selesai boot. Output: %s", s)
-	}
-	return p, nil
+	return nil
 }
-func adb(c config, timeout time.Duration, args ...string) (string, error) {
-	p, e := adbReady(c)
-	if e != nil {
-		return "", e
-	}
-	return runText(p, timeout, append([]string{"-s", "127.0.0.1:5555"}, args...)...)
+func launch(c config) error {
+	if e:=requireInstalled();e!=nil{return e}
+	if running(){return errors.New("Port emulator 5580/5581 atau jendela Klikpro sudah aktif. Tutup emulator sebelumnya; tidak menjalankan instance kedua.")}
+	if e:=checkAccel();e!=nil{return e}
+	if e:=configureAVD(profiles[c.Profile]);e!=nil{return e}
+	if _,e:=runText(adbPath(),20*time.Second,"start-server");e!=nil{return e}
+	f,e:=dataFile("Logs",".engine.txt");if e!=nil{return e}
+	logfile,e:=os.Create(f);if e!=nil{return e}
+	cmd:=exec.Command(emuPath(),profiles[c.Profile].args()...)
+	cmd.Dir=filepath.Dir(emuPath());cmd.Env=sdkEnv()
+	cmd.Stdout=logfile;cmd.Stderr=logfile;cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
+	if e=cmd.Start();e!=nil{logfile.Close();return e}
+	logfile.Close()
+	go func(){_ = cmd.Wait()}()
+	report("Engine log: "+f)
+	return nil
 }
-func commandFailure(out string) bool {
-	s := strings.ToLower(strings.TrimSpace(out))
-	return strings.HasPrefix(s, "error") || strings.HasPrefix(s, "failed") || strings.HasPrefix(s, "failure") || strings.Contains(s, "unknown command") || strings.Contains(s, "invalid parameter")
+func waitReady(c config,limit time.Duration)(instance,error){
+	end:=time.Now().Add(limit)
+	for time.Now().Before(end){if x,e:=ready(c);e==nil{return x,nil};time.Sleep(2*time.Second)}
+	return instance{},errors.New("Boot belum terkonfirmasi. Lihat Logs/*.engine.txt; jika jendela Android masih aktif, gunakan Cek status atau tutup jendelanya.")
 }
-func checkedCLI(c config, timeout time.Duration, args ...string) (string, error) {
-	s, e := cli(c, timeout, args...)
-	if e == nil && commandFailure(s) {
-		e = fmt.Errorf("LDPlayer melaporkan kegagalan: %s", s)
-	}
-	return s, e
+func setupAndroid(c config) error {
+	if running(){return errors.New("Tutup Android sebelum setup.")}
+	path:=local("Setup-Android.ps1")
+	if !exists(path){return errors.New("Setup-Android.ps1 tidak ditemukan. Ekstrak paket ZIP lengkap.")}
+	root:=os.Getenv("SystemRoot")
+	if root==""{return errors.New("SystemRoot tidak ditemukan")}
+	cmd:=exec.Command(filepath.Join(root,"System32","WindowsPowerShell","v1.0","powershell.exe"),"-NoProfile","-ExecutionPolicy","RemoteSigned","-File",path)
+	cmd.Dir=baseDir();cmd.SysProcAttr=&syscall.SysProcAttr{CreationFlags:0x10}
+	if e:=cmd.Run();e!=nil{return fmt.Errorf("Setup belum selesai: %w. Baca log setup dan periksa lisensi/unduhan.",e)}
+	if !installed(){return errors.New("Setup selesai tetapi komponen wajib belum lengkap.")}
+	report("Engine resmi dan Android 14 siap. Klik Jalankan Android.")
+	return nil
 }
-func dataFile(folder, ext string) (string, error) {
-	p := filepath.Join(baseDir(), folder)
-	if e := os.MkdirAll(p, 0700); e != nil {
-		return "", e
-	}
-	return filepath.Join(p, time.Now().Format("20060102-150405.000")+ext), nil
+func dataFile(folder,ext string)(string,error){
+	p:=local(folder);if e:=os.MkdirAll(p,0700);e!=nil{return "",e}
+	return filepath.Join(p,time.Now().Format("20060102-150405.000")+ext),nil
+}
+func processImage(pid uint32) string {
+	h,_,_:=k.NewProc("OpenProcess").Call(0x1000,0,uintptr(pid));if h==0{return ""}
+	defer k.NewProc("CloseHandle").Call(h)
+	buf:=make([]uint16,32768);size:=uint32(len(buf))
+	r,_,_:=k.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&buf[0])),uintptr(unsafe.Pointer(&size)))
+	if r==0{return ""};return syscall.UTF16ToString(buf[:size])
+}
+var enumMu sync.Mutex
+var enumResult instance
+var enumCallback = syscall.NewCallback(func(h,l uintptr) uintptr {
+	if vis,_,_:=u.NewProc("IsWindowVisible").Call(h);vis==0{return 1}
+	var pid uint32;u.NewProc("GetWindowThreadProcessId").Call(h,uintptr(unsafe.Pointer(&pid)))
+	buf:=make([]uint16,512);u.NewProc("GetWindowTextW").Call(h,uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)))
+	title:=syscall.UTF16ToString(buf)
+	if !strings.Contains(strings.ToLower(title),strings.ToLower(avdName)){return 1}
+	p:=processImage(pid);rel,e:=filepath.Rel(filepath.Join(sdk(),"emulator"),p)
+	if e!=nil||rel==".."||strings.HasPrefix(rel,".."+string(os.PathSeparator))||filepath.IsAbs(rel){return 1}
+	name:=strings.ToLower(filepath.Base(p));if name!="emulator.exe"&&!strings.HasPrefix(name,"qemu-system-"){return 1}
+	enumResult=instance{title:title,hwnd:uint64(h),pid:pid,running:true};return 0
+})
+func findWindow() instance {
+	enumMu.Lock();defer enumMu.Unlock()
+	enumResult=instance{}
+	u.NewProc("EnumWindows").Call(enumCallback,0)
+	return enumResult
 }

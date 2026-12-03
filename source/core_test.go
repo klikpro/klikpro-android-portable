@@ -8,24 +8,16 @@ import (
 	"testing"
 )
 
-func TestList(t *testing.T) {
-	x := parseList("0,LDPlayer,203,170,1,7456,3500,1280,720,160\r\n1,other,0,0,0,-1,-1\n99999,desktop,1,1,1,1,1\nfoo\n")
-	if len(x) != 2 || !active(x[0]) || active(x[1]) || otherActive(x) {
-		t.Fatal(x)
-	}
-	if _, e := target(x[1:]); e == nil {
-		t.Fatal("wrong target")
-	}
-	if !otherActive([]instance{{index: 2, pid: 3}}) {
-		t.Fatal("missed starting VM")
-	}
+func TestOwnAVD(t *testing.T) {
+	if !ownAVD("Klikpro_API34\r\nOK\r\n") || ownAVD("other\nOK") || ownAVD("error: device offline") { t.Fatal("device identity") }
 }
 func TestProfiles(t *testing.T) {
 	for _, p := range profiles {
 		a := p.args()
-		if a[2] != "0" || p.mem == "3072" {
-			t.Fatal(a)
-		}
+		if a[0] != "-avd" || a[1] != avdName || a[2] != "-port" || a[3] != "5580" { t.Fatal(a) }
+		m := map[string]string{}
+		for i := 0; i < len(a)-1; i++ { m[a[i]] = a[i+1] }
+		if m["-accel"] != "on" || m["-gpu"] != "host" || m["-memory"] != p.mem { t.Fatal(a) }
 	}
 }
 func TestSuccess(t *testing.T) {

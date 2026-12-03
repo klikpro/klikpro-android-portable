@@ -33,6 +33,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
           go vet ./...
           if ($LASTEXITCODE -ne 0) { throw "Vet failed" }
+      - name: Check setup script syntax
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path Setup-Android.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Format-List; throw "Setup script syntax failed" }
       - name: Build portable launcher
         working-directory: source
         env:
@@ -57,17 +63,17 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "Klikpro Android Portable"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item KlikproAndroid.exe, README.md, TEST-WINDOWS.md -Destination $stage
+          Copy-Item KlikproAndroid.exe, README.md, TEST-WINDOWS.md, Setup-Android.ps1 -Destination $stage
           Copy-Item source, Engine -Destination $stage -Recurse
           $hash = (Get-FileHash (Join-Path $stage "KlikproAndroid.exe") -Algorithm SHA256).Hash.ToLower()
           "$hash  KlikproAndroid.exe" | Set-Content (Join-Path $stage "SHA256.txt") -Encoding ascii
-          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "LDPlayer runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
+          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "Android runtime and setup downloads: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
           $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_Portable_v$($version)_Windows_x64.zip"
           Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
-            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/LDPlayer/README.txt")) {
+            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/README.txt","Setup-Android.ps1")) {
               $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "Klikpro Android Portable/$file" }
               if (-not $entry -or $entry.Length -eq 0) { throw "Missing file in ZIP: $file" }
             }
@@ -78,7 +84,7 @@ jobs:
           $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
           "### Windows portable build v$version" >> $env:GITHUB_STEP_SUMMARY
-          "Unit tests, vet, Windows x64 compile and ZIP verification passed. LDPlayer runtime not tested." >> $env:GITHUB_STEP_SUMMARY
+          "Unit tests, vet, Windows x64 compile and ZIP verification passed. Android runtime and setup downloads not tested." >> $env:GITHUB_STEP_SUMMARY
       - name: Upload portable ZIP
         uses: actions/upload-artifact@v4
         with:
