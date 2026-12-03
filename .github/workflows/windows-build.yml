@@ -1,0 +1,88 @@
+name: Build Windows x64
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test and vet
+        working-directory: source
+        run: |
+          go version
+          go test -v -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw "Vet failed" }
+      - name: Build portable launcher
+        working-directory: source
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -ldflags="-H=windowsgui -s -w" -o ../KlikproAndroid.exe .
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          $exe = Get-Item ../KlikproAndroid.exe
+          if ($exe.Length -lt 1024) { throw "Invalid executable" }
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          if ($bytes[0] -ne 77 -or $bytes[1] -ne 90 -or $pe -lt 64 -or ($pe + 6) -gt $bytes.Length) { throw "Not a PE executable" }
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Not Windows x64" }
+          Write-Host "Windows x64 PE verified: $($exe.Length) bytes"
+      - name: Package and verify
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = [regex]::Match((Get-Content source/core.go -Raw), 'const version = "([0-9.]+)"').Groups[1].Value
+          if (-not $version) { throw "Version not found" }
+          $stage = Join-Path $env:RUNNER_TEMP "Klikpro Android Portable"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item KlikproAndroid.exe, README.md, TEST-WINDOWS.md -Destination $stage
+          Copy-Item source, Engine -Destination $stage -Recurse
+          $hash = (Get-FileHash (Join-Path $stage "KlikproAndroid.exe") -Algorithm SHA256).Hash.ToLower()
+          "$hash  KlikproAndroid.exe" | Set-Content (Join-Path $stage "SHA256.txt") -Encoding ascii
+          @("Commit: $env:GITHUB_SHA", "Version: $version", "Unit tests: PASS", "Go vet: PASS", "Windows x64 compile: PASS", "LDPlayer runtime: NOT TESTED", "Engine: not bundled") | Set-Content (Join-Path $stage "BUILD-INFO.txt") -Encoding utf8
+          $zip = Join-Path (Resolve-Path dist) "Klikpro_Android_Portable_v$($version)_Windows_x64.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach ($file in @("KlikproAndroid.exe","README.md","TEST-WINDOWS.md","SHA256.txt","BUILD-INFO.txt","source/core.go","source/core_test.go","source/engine_windows.go","source/main_windows.go","source/go.mod","source/build.cmd","Engine/LDPlayer/README.txt")) {
+              $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\','/') -eq "Klikpro Android Portable/$file" }
+              if (-not $entry -or $entry.Length -eq 0) { throw "Missing file in ZIP: $file" }
+            }
+            if ($archive.Entries | Where-Object { $_.FullName -match '(?i)\.(dll|sys|apk|ldbk)$' }) { throw "Unexpected engine or user data in ZIP" }
+          } finally {
+            $archive.Dispose()
+          }
+          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+          "### Windows portable build v$version" >> $env:GITHUB_STEP_SUMMARY
+          "Unit tests, vet, Windows x64 compile and ZIP verification passed. LDPlayer runtime not tested." >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Klikpro-Android-Portable-Windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
